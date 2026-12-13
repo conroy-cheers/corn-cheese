@@ -1,0 +1,12 @@
+[package]
+name = "sim_bench"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+glam.workspace = true
+sim_core = { path = "../sim_core" }
+anyhow.workspace = true
+wgpu.workspace = true
+pollster.workspace = true

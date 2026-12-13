@@ -1,0 +1,15 @@
+{
+  "input_hashes_match": {
+    "followup.py": true,
+    "compare.py": true,
+    "models.py": true,
+    "config.json": true,
+    "data/measurements.csv": true,
+    "data/manifest.json": true
+  },
+  "fit_count": 17,
+  "numerical_tests_passed": 10,
+  "test_command": "nix develop .#research --command python -m unittest discover -s research/mozzarella/tests -v",
+  "plot_visually_inspected": true,
+  "physical_validation": false
+}

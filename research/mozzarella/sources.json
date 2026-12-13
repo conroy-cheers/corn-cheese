@@ -1,0 +1,244 @@
+{
+  "date": "2026-09-05",
+  "sources": [
+    {
+      "id": "sharma2016",
+      "title": "Sharma2016 PhD: Shear work induced changes in the rheology of model Mozzarella cheeses",
+      "url": "https://mro.massey.ac.nz/server/api/core/bitstreams/466b21ea-904c-435e-a33e-eb7cccd894a7/content",
+      "cohort": "Full-fat/nonfat/citrate-added model formulations; separate work histories",
+      "classification": "quantitative_control",
+      "decision": "Selected low-work full-fat Fig5.2a and8.4 digitized; other states qualitative. Methods and graphics inspected.",
+      "local_sha256": "5458afdeb0589178415237affd74004af71e13daf3db8552c0720ffd882366f2",
+      "lineage": "sharma_work"
+    },
+    {
+      "id": "sharma2015",
+      "title": "Measurement techniques for steady shear viscosity of Mozzarella-type cheeses at high shear rates and high temperature",
+      "url": "https://digitalcommons.usu.edu/nfs_facpub/936/",
+      "cohort": "Model mozzarella; not commercial target",
+      "classification": "qualitative_control",
+      "decision": "Same experiment lineage as thesis; do not count as independent validation. Full protocols inspected in thesis.",
+      "doi": "10.1016/j.idairyj.2015.03.005",
+      "lineage": "sharma_work"
+    },
+    {
+      "id": "sharma2016flow",
+      "title": "Effect of shear work input on steady shear rheology and melt functionality of model Mozzarella cheeses",
+      "url": "https://doi.org/10.1016/j.foodhyd.2015.10.009",
+      "cohort": "Model mozzarella; not commercial target",
+      "classification": "qualitative_control",
+      "decision": "Same experiment lineage as thesis; do not count as independent validation. Full protocols inspected in thesis.",
+      "doi": "10.1016/j.foodhyd.2015.10.009",
+      "lineage": "sharma_work"
+    },
+    {
+      "id": "sharma2016saos",
+      "title": "Shear work induced changes in the viscoelastic properties of model Mozzarella cheese",
+      "url": "https://digitalcommons.usu.edu/nfs_facpub/934/",
+      "cohort": "Model mozzarella; not commercial target",
+      "classification": "qualitative_control",
+      "decision": "Same experiment lineage as thesis; do not count as independent validation. Full protocols inspected in thesis.",
+      "doi": "10.1016/j.idairyj.2016.01.010",
+      "lineage": "sharma_work"
+    },
+    {
+      "id": "sharma2017creep",
+      "title": "Changes in creep behaviour and microstructure of model Mozzarella cheese during working",
+      "url": "https://digitalcommons.usu.edu/nfs_facpub/931/",
+      "cohort": "Model mozzarella; not commercial target",
+      "classification": "qualitative_control",
+      "decision": "Same experiment lineage as thesis; do not count as independent validation. Full protocols inspected in thesis.",
+      "doi": "10.1016/j.lwt.2017.05.003",
+      "lineage": "sharma_work"
+    },
+    {
+      "id": "sharma2018tensile",
+      "title": "Strain hardening and anisotropy in tensile fracture properties of sheared model Mozzarella cheeses",
+      "url": "https://www.sciencedirect.com/science/article/pii/S0022030217309980",
+      "cohort": "Model mozzarella, deliberately rolled and cooled",
+      "classification": "qualitative_control",
+      "decision": "Thesis chapter7 tests at21 C, despite hot preparation; not hot strand stress control.",
+      "lineage": "sharma_work"
+    },
+    {
+      "id": "bast2015",
+      "title": "Tensile testing to quantitate the anisotropy and strain hardening of mozzarella cheese",
+      "url": "https://digitalcommons.usu.edu/nfs_facpub/937/",
+      "cohort": "Commercial mozzarella, block versus deliberately elongated material",
+      "classification": "qualitative_control",
+      "decision": "Evidence for preparation-dependent anisotropy; do not transplant cooled tensile fracture parameters into molten material.",
+      "doi": "10.1016/j.idairyj.2014.12.006"
+    },
+    {
+      "id": "wang2001",
+      "title": "The Lodge Rubberlike Liquid Behavior for Cheese in Large Amplitude Oscillatory Shear",
+      "url": "https://doi.org/10.1515/arh-2001-0017",
+      "cohort": "Reduced-fat Cheddar and Mozzarella; mozzarella composition not verified from retrieved extract",
+      "classification": "qualitative_control",
+      "decision": "Direct Lodge model test40/60 C. ETH extract lacks methods and composition; no digitized controls accepted.",
+      "alternate_url": "https://www.complexfluids.ethz.ch/AR/GOOGLE/DOI%3A10.3933/ApplRheol-11-312-extract.pdf"
+    },
+    {
+      "id": "tariq1998",
+      "title": "Nonlinear viscoelasticity of cheese",
+      "url": "https://doi.org/10.1177/0006355X1998035003004",
+      "cohort": "Four cheese varieties",
+      "classification": "qualitative_control",
+      "decision": "LAOS/sliding-plate predecessor found through Wang references; complete experimental controls not retrieved."
+    },
+    {
+      "id": "muliawan2007",
+      "title": "Rheology of mozzarella cheese",
+      "url": "https://doi.org/10.1016/j.idairyj.2007.01.003",
+      "cohort": "Mozzarella; composition not independently verified from accessible primary abstract",
+      "classification": "qualitative_control",
+      "decision": "25-60 C instruments disagree because structure/history changes; no author fits treated as measurements."
+    },
+    {
+      "id": "muliawan2008storage",
+      "title": "The Effect of Refrigerated Storage on the Rheological Properties of Three Commercial Mozzarella Cheeses",
+      "url": "https://www.researchgate.net/publication/262103205_The_Effect_of_Refrigerated_Storage_on_the_Rheological_Properties_of_Three_Commercial_Mozzarella_Cheeses",
+      "cohort": "Three commercial brands; distinct cohorts",
+      "classification": "qualitative_control",
+      "decision": "Author-uploaded article gives generalized Maxwell and Zapas damping. Separate amplitude damping is not proof of a universal hot extensional law.",
+      "source_kind": "author-uploaded primary article"
+    },
+    {
+      "id": "muliawan2008thesis",
+      "title": "Rheology and processing of mozzarella cheese",
+      "url": "https://library-archives.canada.ca/eng/services/services-libraries/theses/Pages/item.aspx?idNumber=1032902937",
+      "cohort": "Commercial mozzarella",
+      "classification": "excluded",
+      "decision": "Catalog located; opening redirected to general Canada page. No complete thesis retrieved."
+    },
+    {
+      "id": "rolling2009",
+      "title": "Rolling of mozzarella cheese: Experiments and simulations",
+      "url": "https://doi.org/10.1016/j.jfoodeng.2008.09.003",
+      "cohort": "Mozzarella in rolling geometry",
+      "classification": "qualitative_control",
+      "decision": "HB processing model evidence; rolling torque/exit thickness requires a specimen/geometry solver, outside homogeneous harness."
+    },
+    {
+      "id": "zhu2013",
+      "title": "Characterisation of the rheological properties of mozzarella cheese",
+      "url": "https://mro.massey.ac.nz/items/73489484-5c4f-4ca1-a77c-46a50c89d197",
+      "cohort": "Commercial mozzarella and deliberately dried variants; target fat class not established",
+      "classification": "qualitative_control",
+      "decision": "Full thesis inspected. Specified descending4min rate ramp0.01 to0.0001 1/s must not be fit as independent steady-state values. Moisture treatment changes structure.",
+      "lineage": "zhu_baking"
+    },
+    {
+      "id": "zhu2015",
+      "title": "Characterizing the rheological properties of mozzarella cheese at shear rate and temperature conditions relevant to pizza baking",
+      "url": "https://doi.org/10.1016/j.lwt.2015.05.037",
+      "cohort": "Mozzarella formulations at40-80 C, different moistures",
+      "classification": "qualitative_control",
+      "decision": "Power-law/WLF model has narrow rate domain; no high-rate/pulling extrapolation. Related thesis already inventoried.",
+      "lineage": "zhu_baking"
+    },
+    {
+      "id": "ak1999",
+      "title": "Dynamic Rheological Properties of Mozzarella Cheese During Refrigerated Storage",
+      "url": "https://foodeng.wisc.edu/images/publications/1999-26.pdf",
+      "cohort": "Low-moisture part-skim,10/20 C",
+      "classification": "excluded",
+      "decision": "Direct PDF returned0bytes; cold-cohort abstract is not a molten target control."
+    },
+    {
+      "id": "ak1995",
+      "title": "Measuring elongational properties of Mozzarella cheese",
+      "url": "https://doi.org/10.1111/j.1745-4603.1995.tb00790.x",
+      "cohort": "Mozzarella in hot oil",
+      "classification": "qualitative_control",
+      "decision": "Primary abstract states temperature and strain rate both increase during constant-force extension; cannot treat as an isothermal constant-rate viscosity curve."
+    },
+    {
+      "id": "olivares2009",
+      "title": "Rheological properties of mozzarella cheese determined by creep/recovery tests: effect of sampling direction, test temperature and ripening time",
+      "url": "https://doi.org/10.1111/j.1745-4603.2009.00183.x",
+      "cohort": "Mozzarella,20/30/40 C and distinct ripening/directional states",
+      "classification": "qualitative_control",
+      "decision": "Creep/directional evidence; no matched hot extension dataset. A repository copy of the already inventoried study was located in the final access check; not digitized.",
+      "alternate_url": "https://ri.conicet.gov.ar/bitstream/handle/11336/21694/CONICET_Digital_Nro.25986.pdf?isAllowed=y&sequence=1"
+    },
+    {
+      "id": "ma2012",
+      "title": "The stretchability of Mozzarella cheese evaluated by a temperature-controlled3-prong hook test",
+      "url": "https://doi.org/10.3168/jds.2012-5486",
+      "cohort": "Mozzarella hook specimens",
+      "classification": "qualitative_control",
+      "decision": "Load/displacement depends on hook adhesion and evolving specimen shape. Geometry simulation is required; no homogeneous material-stress conversion.",
+      "alternate_url": "https://purehost.bath.ac.uk/ws/portalfiles/portal/6956984/Emanuelsson_Patterson_J_Dairy_Science_2012.pdf"
+    },
+    {
+      "id": "dahl2024",
+      "title": "Small and large deformation rheology on pizza cheese as an example of application to study anisotropic properties of food soft materials",
+      "url": "https://cs.au.dk/~hjschulz/pdfs/dahl2024b.pdf",
+      "cohort": "Direct-acidified pizza cheese; process, storage and directional variants",
+      "classification": "qualitative_control",
+      "decision": "Full primary paper inspected; mostly10 C mechanical controls plus high-temperature LAOS visualization. Raw data on request. Not a matched hot whole-milk shear/extension dataset.",
+      "doi": "10.1016/j.foodhyd.2023.109456"
+    },
+    {
+      "id": "song2025",
+      "title": "Non-linear rheology of melted cheddar cheese",
+      "url": "https://jake-song.com/files/publications/cheese.pdf",
+      "cohort": "Cheddar, not mozzarella",
+      "classification": "qualitative_control",
+      "decision": "Full primary paper re-examined: fractional BKZ misses thermal stiffening; mutation extension improves low-rate startup using independently estimated parameters (Fig4A). Fig4B refits four parameters across rates. Positive architecture evidence in Cheddar, not mozzarella calibration; equation normalization requires clarification before independent reproduction.",
+      "doi": "10.1016/j.jfoodeng.2024.112450"
+    },
+    {
+      "id": "freezing2025",
+      "title": "The Effect of Freezing and Thawing on Mozzarella Cheese: Insights from Industrial-Scale Experiments and Mathematical and Digital Analysis",
+      "url": "https://minerva-access.unimelb.edu.au/server/api/core/bitstreams/0b805e63-52d5-40d2-a179-e8834072b5e5/content",
+      "cohort": "Commercial LM mozzarella,moisture45.8%,fat23.0%,protein26.2%; distinct freeze/thaw histories",
+      "classification": "qualitative_control",
+      "decision": "Full primary paper recovered from Melbourne after incomplete German mirror download. Composition is closer to target; temperature sweep and apparent viscosity at0.1 1/s do not provide a same-history spectrum plus constant-rate extension family-selection control. Not digitized."
+    },
+    {
+      "id": "freezing2026",
+      "title": "Impact of temperature fluctuations during frozen storage on mozzarella cheese: insights from linear and nonlinear rheology and structure-function relationships",
+      "url": "https://www.sciencedirect.com/science/article/abs/pii/S0963996926003765",
+      "cohort": "Commercial LMPS mozzarella",
+      "classification": "qualitative_control",
+      "decision": "Publisher preview includes55 C LAOS; full opening failed. Distinct fat class and frozen history; no new model-family validation extracted."
+    },
+    {
+      "id": "k_bkz2007abstract",
+      "title": "Rheological Characterization of Foodstuff Used in Rolling Experiments and Modeling via Integral Constitutive Equations",
+      "url": "https://www.complexfluids.ethz.ch/MK/CONF/d/IWNMNNF_abstracts.pdf",
+      "cohort": "Mozzarella and dough, room temperature",
+      "classification": "excluded",
+      "decision": "Conference abstract mentions yield-stress K-BKZ but final adequacy statement is for dough. Do not claim it validates mozzarella."
+    },
+    {
+      "id": "faber2017",
+      "title": "Describing the firmness, springiness and rubberiness of food gels using fractional calculus. Part II: Measurements on semi-hard cheese",
+      "url": "https://nnf.mit.edu/biblio/article-248/",
+      "doi": "10.1016/j.foodhyd.2016.06.038",
+      "classification": "qualitative_control",
+      "cohort": "Full-fat, low-fat and zero-fat semi-hard cheeses",
+      "decision": "Primary author record reports successful fractional description of texture measures. Linked PDF retrieval failed; no digitized or independently reproduced fit claimed."
+    },
+    {
+      "id": "jaishankar2014",
+      "title": "A fractional K-BKZ constitutive formulation for describing the nonlinear rheology of multiscale complex fluids",
+      "url": "https://nnf.mit.edu/biblio/article-221/",
+      "doi": "10.1122/1.4892114",
+      "classification": "method_reference",
+      "cohort": "Nonlinear illustrative validation on xanthan gum",
+      "decision": "Primary author record and author-uploaded text support measured memory plus damping architecture; not cheese calibration. Linked author-site PDF not retrieved."
+    },
+    {
+      "id": "muliawan2008thesis",
+      "title": "Muliawan UBC doctoral thesis",
+      "url": "https://open.library.ubc.ca/soa/cIRcle/collections/ubctheses/24/items/1.0058597",
+      "doi": "10.14288/1.0058597",
+      "classification": "access_limited",
+      "cohort": "Not independently qualified",
+      "decision": "Located thesis identifier; direct media/stream/pdf/24/1.0058597/1 request returned HTML. No quantitative control extracted."
+    }
+  ]
+}

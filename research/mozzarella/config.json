@@ -1,0 +1,20 @@
+{
+  "seed": 20260905,
+  "starts": 8,
+  "max_nfev": 250,
+  "saos_modes": [1, 2],
+  "extension_modes": 1,
+  "extension_families": ["fene_p", "linear_ptt", "giesekus", "lodge_ucm"],
+  "log10_bounds": {
+    "G_Pa": [-1, 7], "tau_s": [-3, 5], "eta_s_Pa_s": [-3, 5],
+    "fene_p_b_minus_3": [-1, 5], "linear_ptt_epsilon": [-5, 0],
+    "giesekus_alpha": [-5, -0.3010299956639812]
+  },
+  "rtol": 0.000002,
+  "max_strain_step": 0.05,
+  "refinement_threshold": 0.01,
+  "digitization_sensitivity": "plus/minus 3 source pixels per whole training response separately; also SAOS frequency calibration; refit training only",
+  "weighting": "equal mean squared log10 residual per curve; experimental SD not reported",
+  "split": "SAOS: all Gpp train, all Gp holdout; extension: each whole rate held out in turn",
+  "two_mode_extension_gate": "disabled: 8 training values per rate fold and no matched 45 C linear spectrum; extra nonlinear modes are not justified"
+}

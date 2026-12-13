@@ -1,0 +1,145 @@
+{
+  "figures": [
+    {
+      "id": "sharma2016_fig5_2a",
+      "pdf_page": 138,
+      "printed_page": 99,
+      "rotate_clockwise": true,
+      "protocol": "saos",
+      "temperature_K": 343.15,
+      "axes_pixels": [
+        348.5,
+        972.5,
+        326,
+        665.5
+      ],
+      "axes_log10": [
+        -2,
+        2,
+        0,
+        4
+      ],
+      "marker_x_pixels": [
+        504.5,
+        535.7,
+        566.9,
+        598.1,
+        629.3,
+        660.5,
+        691.7,
+        722.9,
+        754.1,
+        785.3,
+        816.5
+      ],
+      "marker_y_range": [
+        370,
+        590
+      ],
+      "window_half_width": 13,
+      "x_unit": "Hz",
+      "replicate_count": "at least 2; means plotted",
+      "series": [
+        {
+          "id": "Gp",
+          "color": "blue",
+          "observable": "Gp",
+          "unit": "Pa"
+        },
+        {
+          "id": "Gpp",
+          "color": "red",
+          "observable": "Gpp",
+          "unit": "Pa"
+        }
+      ]
+    },
+    {
+      "id": "sharma2016_fig8_4",
+      "pdf_page": 206,
+      "printed_page": 167,
+      "rotate_clockwise": false,
+      "protocol": "biaxial_startup",
+      "temperature_K": 318.15,
+      "axes_pixels": [
+        356.5,
+        1306,
+        243.5,
+        876.5
+      ],
+      "axes_log10": [
+        -4,
+        0,
+        3,
+        6
+      ],
+      "marker_x_pixels": [
+        594,
+        831.5,
+        1069
+      ],
+      "marker_y_range": [
+        330,
+        720
+      ],
+      "window_half_width": 17,
+      "rates": [
+        0.001,
+        0.01,
+        0.1
+      ],
+      "x_unit": "1/s",
+      "replicate_count": "not specified for this figure",
+      "series": [
+        {
+          "id": "strain_0.01",
+          "color": "red",
+          "observable": "eta_b",
+          "strain": 0.01,
+          "unit": "Pa s",
+          "marker_y_pixels": [
+            544.5,
+            591.5,
+            693.5
+          ]
+        },
+        {
+          "id": "strain_0.1",
+          "color": "green",
+          "observable": "eta_b",
+          "strain": 0.1,
+          "unit": "Pa s",
+          "marker_y_pixels": [
+            513,
+            565,
+            650
+          ]
+        },
+        {
+          "id": "strain_0.5",
+          "color": "blue",
+          "observable": "eta_b",
+          "strain": 0.5,
+          "unit": "Pa s",
+          "marker_y_pixels": [
+            415,
+            514,
+            581.5
+          ]
+        },
+        {
+          "id": "strain_0.9",
+          "color": "light_green",
+          "observable": "eta_b",
+          "strain": 0.9,
+          "unit": "Pa s",
+          "marker_y_pixels": [
+            364,
+            464.5,
+            554
+          ]
+        }
+      ]
+    }
+  ]
+}

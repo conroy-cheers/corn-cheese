@@ -1,0 +1,16 @@
+{
+  "date": "2026-09-05",
+  "test_command": "nix develop .#research --command python -m unittest discover -s research/mozzarella/tests -v",
+  "tests_passed": 7,
+  "test_sources": {
+    "tests/test_material.py": "c4572dd57e9c085f18ee2ee6d3eb33417661957e76d9e62267ac965a36491974",
+    "tests/test_data_gate.py": "923dd220a3236834e98f95b2d53333b10b58b1f4375f96341d70ae6226619c90"
+  },
+  "run_sha256": "a32fdbdbdede713ab93ede7af16ce2ace57ac3a14470bda9e4e515bfb7517010",
+  "qualified_measurements": 34,
+  "comparison_fits": 14,
+  "all_base_fits_converged": true,
+  "max_relative_numerical_refinement": 3.5104177982248075e-06,
+  "input_hashes_verified": true,
+  "physical_validation_scope": "Conditional model-mozzarella rheometer controls only. No target-cheese or pan validation."
+}

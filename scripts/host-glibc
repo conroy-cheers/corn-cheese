@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Optional Cargo runner for NixOS hosts whose graphics driver needs a newer
+# glibc than the development shell. Keep the shell's Vulkan and Wayland libs.
+set -euo pipefail
+loader=$(patchelf --print-interpreter /run/current-system/sw/bin/ls)
+exec "$loader" --library-path "${loader%/*}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$@"

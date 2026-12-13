@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Run from the workspace root in the development shell.
+set -eu -o pipefail
+cargo build --locked --release -p sim_bench
+runner=()
+if [[ -n ${CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER:-} ]]; then
+  runner+=("$CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER")
+fi
+bench=("${runner[@]}" target/release/sim_bench --bowl)
+passed=0
+for seed in {1..10}; do
+  echo "Scoop seed $seed"
+  if "${bench[@]}" --scene scoop --seed "$seed" --steps 480 --accept --physics-only; then
+    passed=$((passed+1))
+  fi
+done
+echo "Payload checks passed on $passed of 10 seeds"
+[[ $passed -ge 8 ]]

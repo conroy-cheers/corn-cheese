@@ -1,0 +1,2076 @@
+{
+  "schema_version": 1,
+  "physical_model_winner": null,
+  "scope": "conditional proxy-cohort comparison; not validation of whole-milk mozzarella or strands",
+  "inputs": {
+    "data/manifest.json": "111449beb5a5aac36d6046cf4683574f386f1dac14fe91768bfed5889ff388c5",
+    "data/measurements.csv": "dc60d46056d0758691b3cbfc49eea58e411e827ec36d5ff71ae19beb4c2ec938",
+    "data/calibration.json": "9061141cadbe2308851979679580f7e139c96c8c1169585ba771ed64b52d49c7",
+    "config.json": "c604e2d9337f89c2cff58c5f86ac47447db526fe4a9fb49fba54d023e84980d1",
+    "models.py": "368f4c2aa9fea2630e8a5ab3027612d2d4f238fcc39c1300dbdf6d0531a2b247",
+    "compare.py": "5b570277f957e5653611013d63930a4e4ec00f3fe219a5056abbd3ac134fc096"
+  },
+  "environment": {
+    "python": "3.13.11",
+    "numpy": "2.3.5",
+    "scipy": "1.16.3",
+    "flake_lock_sha256": "5a1dae2fc7d3b82d1dc758efde9700570d4f0ee5fdff56b9342adeed3bfe8790"
+  },
+  "config": {
+    "seed": 20260905,
+    "starts": 8,
+    "max_nfev": 250,
+    "saos_modes": [
+      1,
+      2
+    ],
+    "extension_modes": 1,
+    "extension_families": [
+      "fene_p",
+      "linear_ptt",
+      "giesekus",
+      "lodge_ucm"
+    ],
+    "log10_bounds": {
+      "G_Pa": [
+        -1,
+        7
+      ],
+      "tau_s": [
+        -3,
+        5
+      ],
+      "eta_s_Pa_s": [
+        -3,
+        5
+      ],
+      "fene_p_b_minus_3": [
+        -1,
+        5
+      ],
+      "linear_ptt_epsilon": [
+        -5,
+        0
+      ],
+      "giesekus_alpha": [
+        -5,
+        -0.3010299956639812
+      ]
+    },
+    "rtol": 2e-06,
+    "max_strain_step": 0.05,
+    "refinement_threshold": 0.01,
+    "digitization_sensitivity": "plus/minus 3 source pixels per whole training response separately; also SAOS frequency calibration; refit training only",
+    "weighting": "equal mean squared log10 residual per curve; experimental SD not reported",
+    "split": "SAOS: all Gpp train, all Gp holdout; extension: each whole rate held out in turn",
+    "two_mode_extension_gate": "disabled: 8 training values per rate fold and no matched 45 C linear spectrum; extra nonlinear modes are not justified"
+  },
+  "results": [
+    {
+      "id": "saos_1mode",
+      "family": "linear_spectrum",
+      "modes": 1,
+      "cohort": "Sharma2016 full-fat model cheese run15; 150rpm day1; 8.8kJ/kg",
+      "temperature_K": 343.15,
+      "parameters_log10": [
+        2.4014126758499024,
+        -0.6834739858882904,
+        1.4673387783471936
+      ],
+      "parameters": {
+        "G_Pa": [
+          252.00704148930734
+        ],
+        "tau_s": [
+          0.2072650207002028
+        ],
+        "eta_s_Pa_s": 29.33180427299196,
+        "shape": [
+          0.0
+        ]
+      },
+      "train": {
+        "log10_rmse": 0.034631359036249705,
+        "mean_absolute_relative_error": 0.07096003791603837,
+        "max_absolute_relative_error": 0.1217829984532961
+      },
+      "holdout": {
+        "log10_rmse": 0.2953260051795393,
+        "mean_absolute_relative_error": 0.49344256593068964,
+        "max_absolute_relative_error": 0.8529346319645146
+      },
+      "diagnostics": {
+        "success": true,
+        "message": "`ftol` termination condition is satisfied.",
+        "nfev": 23,
+        "valid_starts": 8,
+        "starts": 8,
+        "jacobian_singular_values": [
+          0.756384237974707,
+          0.4271146016006242,
+          0.12778143477256718
+        ],
+        "jacobian_condition": 5.919359407107642,
+        "bounds_active_indices": [],
+        "near_optimum_log10_parameter_span": [
+          4.892298750647228e-05,
+          6.12913768892609e-05,
+          1.2153273548642929e-05
+        ],
+        "multistart_objectives": [
+          0.03463135945013846,
+          0.11266860572657042,
+          0.03463135903633966,
+          0.034631359052146746,
+          0.034631359364845245,
+          0.03463135912033226,
+          0.034631359036249705,
+          0.03463135904647058
+        ]
+      },
+      "refinement_max_relative": 0.0,
+      "digitization_sensitivity": [
+        {
+          "curve": "Gpp",
+          "axis": "value",
+          "sign": -1,
+          "test": {
+            "log10_rmse": 0.307557592369028,
+            "mean_absolute_relative_error": 0.46198143746579007,
+            "max_absolute_relative_error": 0.7694393101930954
+          },
+          "parameters_log10": [
+            2.3661062417057654,
+            -0.6835236834984008,
+            1.4319828265372538
+          ],
+          "success": true
+        },
+        {
+          "curve": "Gpp",
+          "axis": "value",
+          "sign": 1,
+          "test": {
+            "log10_rmse": 0.28696055105854995,
+            "mean_absolute_relative_error": 0.5275731604231347,
+            "max_absolute_relative_error": 1.0100438353007717
+          },
+          "parameters_log10": [
+            2.4367492730187914,
+            -0.6834620790332121,
+            1.502687237605544
+          ],
+          "success": true
+        },
+        {
+          "curve": "Gpp",
+          "axis": "frequency",
+          "sign": -1,
+          "test": {
+            "log10_rmse": 0.28810006609862937,
+            "mean_absolute_relative_error": 0.5063784559122886,
+            "max_absolute_relative_error": 0.9130944632991846
+          },
+          "parameters_log10": [
+            2.4014466611453145,
+            -0.6642857786462798,
+            1.486561102444153
+          ],
+          "success": true
+        },
+        {
+          "curve": "Gpp",
+          "axis": "frequency",
+          "sign": 1,
+          "test": {
+            "log10_rmse": 0.3039681192107468,
+            "mean_absolute_relative_error": 0.47988494724884023,
+            "max_absolute_relative_error": 0.7914031023725487
+          },
+          "parameters_log10": [
+            2.4014126593999743,
+            -0.7027047507597426,
+            1.448108016073391
+          ],
+          "success": true
+        }
+      ],
+      "train_curves": [
+        "Gpp"
+      ],
+      "heldout_curves": [
+        "Gp"
+      ]
+    },
+    {
+      "id": "saos_2mode",
+      "family": "linear_spectrum",
+      "modes": 2,
+      "cohort": "Sharma2016 full-fat model cheese run15; 150rpm day1; 8.8kJ/kg",
+      "temperature_K": 343.15,
+      "parameters_log10": [
+        1.839701905214054,
+        2.5422838773722622,
+        -0.17406266131249645,
+        -1.1377395639485572,
+        1.413201541022904
+      ],
+      "parameters": {
+        "G_Pa": [
+          69.13562689538112,
+          348.56508078258236
+        ],
+        "tau_s": [
+          0.6697879634250598,
+          0.07282163676275741
+        ],
+        "eta_s_Pa_s": 25.894142938358403,
+        "shape": [
+          0.0,
+          0.0
+        ]
+      },
+      "train": {
+        "log10_rmse": 0.005378552472711272,
+        "mean_absolute_relative_error": 0.010841925581535527,
+        "max_absolute_relative_error": 0.020008238722659888
+      },
+      "holdout": {
+        "log10_rmse": 0.1524534829280566,
+        "mean_absolute_relative_error": 0.3385129254497883,
+        "max_absolute_relative_error": 0.4971625445464751
+      },
+      "diagnostics": {
+        "success": true,
+        "message": "`gtol` termination condition is satisfied.",
+        "nfev": 30,
+        "valid_starts": 8,
+        "starts": 8,
+        "jacobian_singular_values": [
+          0.684571050504,
+          0.31432838073074615,
+          0.14890733851808136,
+          0.06469004260985387,
+          0.033169151804320576
+        ],
+        "jacobian_condition": 20.63878674204833,
+        "bounds_active_indices": [],
+        "near_optimum_log10_parameter_span": [
+          5.233462860410043e-06,
+          2.256634485453546e-05,
+          1.811178813215797e-05,
+          2.4448081762662444e-05,
+          2.203101246323058e-06
+        ],
+        "multistart_objectives": [
+          0.005378552489470981,
+          0.005378552476313163,
+          0.0053785524794165915,
+          0.005378552516028561,
+          0.005378552508415664,
+          0.005378552472711272,
+          0.018510364121764652,
+          0.11266723173973281
+        ]
+      },
+      "refinement_max_relative": 0.0,
+      "digitization_sensitivity": [
+        {
+          "curve": "Gpp",
+          "axis": "value",
+          "sign": -1,
+          "test": {
+            "log10_rmse": 0.14567934202723626,
+            "mean_absolute_relative_error": 0.28799984950884,
+            "max_absolute_relative_error": 0.4859635269889412
+          },
+          "parameters_log10": [
+            1.8043431911100778,
+            2.506934841886191,
+            -0.17404900154164654,
+            -1.1377294249446064,
+            1.37785667844654
+          ],
+          "success": true
+        },
+        {
+          "curve": "Gpp",
+          "axis": "value",
+          "sign": 1,
+          "test": {
+            "log10_rmse": 0.16661405140548202,
+            "mean_absolute_relative_error": 0.40575873659206246,
+            "max_absolute_relative_error": 0.6241156235930299
+          },
+          "parameters_log10": [
+            1.8750375900143117,
+            2.5776275528793704,
+            -0.17405138533531506,
+            -1.1377311995117596,
+            1.4485486564255223
+          ],
+          "success": true
+        },
+        {
+          "curve": "Gpp",
+          "axis": "frequency",
+          "sign": -1,
+          "test": {
+            "log10_rmse": 0.15862206486934216,
+            "mean_absolute_relative_error": 0.36951156918704675,
+            "max_absolute_relative_error": 0.5545511631675577
+          },
+          "parameters_log10": [
+            1.8397163036897195,
+            2.5422872031288652,
+            -0.15484749684355462,
+            -1.1185203366787768,
+            1.4324309075679487
+          ],
+          "success": true
+        },
+        {
+          "curve": "Gpp",
+          "axis": "frequency",
+          "sign": 1,
+          "test": {
+            "log10_rmse": 0.14809349710298203,
+            "mean_absolute_relative_error": 0.3166142774992308,
+            "max_absolute_relative_error": 0.4443735119790343
+          },
+          "parameters_log10": [
+            1.8397026993714225,
+            2.5422840694577347,
+            -0.19329428944682145,
+            -1.1569709789926574,
+            1.3939706925750956
+          ],
+          "success": true
+        }
+      ],
+      "train_curves": [
+        "Gpp"
+      ],
+      "heldout_curves": [
+        "Gp"
+      ]
+    },
+    {
+      "id": "fene_p_holdout_0.001",
+      "family": "fene_p",
+      "modes": 1,
+      "cohort": "Sharma2016 full-fat model cheese run15; 150rpm day1; 8.8kJ/kg",
+      "temperature_K": 318.15,
+      "parameters_log10": [
+        2.72389537454354,
+        1.3613053672467705,
+        3.2249576052683633,
+        4.999999999999974
+      ],
+      "parameters": {
+        "G_Pa": [
+          529.535858561216
+        ],
+        "tau_s": [
+          22.977637161954856
+        ],
+        "eta_s_Pa_s": 1678.6401455083314,
+        "shape": [
+          100002.99999999406
+        ]
+      },
+      "train": {
+        "log10_rmse": 0.11120361453501712,
+        "mean_absolute_relative_error": 0.2018041007370641,
+        "max_absolute_relative_error": 0.4135431284435689
+      },
+      "holdout": {
+        "log10_rmse": 0.31031488593427053,
+        "mean_absolute_relative_error": 0.42710434541212755,
+        "max_absolute_relative_error": 0.7014580655784965
+      },
+      "diagnostics": {
+        "success": true,
+        "message": "`ftol` termination condition is satisfied.",
+        "nfev": 14,
+        "valid_starts": 6,
+        "starts": 8,
+        "jacobian_singular_values": [
+          0.7556893139275039,
+          0.4742651175332104,
+          0.16609375949893662,
+          1.1435461621336457e-05
+        ],
+        "jacobian_condition": 66082.97408103992,
+        "bounds_active_indices": [
+          3
+        ],
+        "near_optimum_log10_parameter_span": [
+          2.9324425858678893e-05,
+          4.188078307820753e-05,
+          1.1954432521221747e-05,
+          9.139757395359993e-09
+        ],
+        "multistart_objectives": [
+          0.143122193311093,
+          0.11120361513639532,
+          0.11120361453501712,
+          0.14312219368747395,
+          0.14312219343945243,
+          0.11120361480888548
+        ]
+      },
+      "refinement_max_relative": 3.5104177982248075e-06,
+      "digitization_sensitivity": [
+        {
+          "curve": "rate_0.01",
+          "axis": "value",
+          "sign": -1,
+          "test": {
+            "log10_rmse": 0.3191044746619402,
+            "mean_absolute_relative_error": 0.42463548264873785,
+            "max_absolute_relative_error": 0.7124727912903303
+          },
+          "parameters_log10": [
+            2.720740784455704,
+            1.3457773267665272,
+            3.220983595384057,
+            4.999999999999999
+          ],
+          "success": true
+        },
+        {
+          "curve": "rate_0.01",
+          "axis": "value",
+          "sign": 1,
+          "test": {
+            "log10_rmse": 0.3019387641902738,
+            "mean_absolute_relative_error": 0.42960963403882746,
+            "max_absolute_relative_error": 0.6900348123617567
+          },
+          "parameters_log10": [
+            2.727382910450758,
+            1.3764338500895976,
+            3.228841216755328,
+            4.999999999872193
+          ],
+          "success": true
+        },
+        {
+          "curve": "rate_0.1",
+          "axis": "value",
+          "sign": -1,
+          "test": {
+            "log10_rmse": 0.30932376260612465,
+            "mean_absolute_relative_error": 0.4318771606326374,
+            "max_absolute_relative_error": 0.7000178594616606
+          },
+          "parameters_log10": [
+            2.713163618101612,
+            1.3764356856520217,
+            3.2146237216402533,
+            4.999999999892568
+          ],
+          "success": true
+        },
+        {
+          "curve": "rate_0.1",
+          "axis": "value",
+          "sign": 1,
+          "test": {
+            "log10_rmse": 0.3113815226572668,
+            "mean_absolute_relative_error": 0.4221063703410677,
+            "max_absolute_relative_error": 0.7029210818415782
+          },
+          "parameters_log10": [
+            2.7350253879266657,
+            1.3456824940135506,
+            3.235175067560442,
+            4.999999995221266
+          ],
+          "success": true
+        }
+      ],
+      "train_curves": [
+        "rate_0.01",
+        "rate_0.1"
+      ],
+      "heldout_curves": [
+        "rate_0.001"
+      ]
+    },
+    {
+      "id": "fene_p_holdout_0.01",
+      "family": "fene_p",
+      "modes": 1,
+      "cohort": "Sharma2016 full-fat model cheese run15; 150rpm day1; 8.8kJ/kg",
+      "temperature_K": 318.15,
+      "parameters_log10": [
+        2.143464760909908,
+        2.467278471512318,
+        3.3100602971582616,
+        1.1440308878512737
+      ],
+      "parameters": {
+        "G_Pa": [
+          139.1440887354058
+        ],
+        "tau_s": [
+          293.27731493945595
+        ],
+        "eta_s_Pa_s": 2042.021437893203,
+        "shape": [
+          16.932558904359464
+        ]
+      },
+      "train": {
+        "log10_rmse": 0.15547118510445085,
+        "mean_absolute_relative_error": 0.302623997590205,
+        "max_absolute_relative_error": 0.6742995541124519
+      },
+      "holdout": {
+        "log10_rmse": 0.17632745239439812,
+        "mean_absolute_relative_error": 0.3306888762831651,
+        "max_absolute_relative_error": 0.5385556267575247
+      },
+      "diagnostics": {
+        "success": true,
+        "message": "`ftol` termination condition is satisfied.",
+        "nfev": 34,
+        "valid_starts": 6,
+        "starts": 8,
+        "jacobian_singular_values": [
+          0.7713308299921335,
+          0.558737665034483,
+          0.364991286636198,
+          0.15988352102029627
+        ],
+        "jacobian_condition": 4.824329768758456,
+        "bounds_active_indices": [],
+        "near_optimum_log10_parameter_span": [
+          0.00039237657488699895,
+          0.0005299052079443811,
+          0.00012617089102961998,
+          0.00015186090725261003
+        ],
+        "multistart_objectives": [
+          0.23876515448675847,
+          0.1554711873695498,
+          0.15547118510445085,
+          0.1554711853667925,
+          0.23876515450191124,
+          0.15547118653035719
+        ]
+      },
+      "refinement_max_relative": 1.9567123075159287e-06,
+      "digitization_sensitivity": [
+        {
+          "curve": "rate_0.001",
+          "axis": "value",
+          "sign": -1,
+          "test": {
+            "log10_rmse": 0.175916560415328,
+            "mean_absolute_relative_error": 0.33706093469098386,
+            "max_absolute_relative_error": 0.5047054231205377
+          },
+          "parameters_log10": [
+            2.1045790523328467,
+            2.4978624818157726,
+            3.3166302145180966,
+            1.1261478261362143
+          ],
+          "success": true
+        },
+        {
+          "curve": "rate_0.001",
+          "axis": "value",
+          "sign": 1,
+          "test": {
+            "log10_rmse": 0.17774447272445815,
+            "mean_absolute_relative_error": 0.3405661499435458,
+            "max_absolute_relative_error": 0.5737969348885763
+          },
+          "parameters_log10": [
+            2.183817191061191,
+            2.43467785167553,
+            3.3024796583630893,
+            1.1648036901500247
+          ],
+          "success": true
+        },
+        {
+          "curve": "rate_0.1",
+          "axis": "value",
+          "sign": -1,
+          "test": {
+            "log10_rmse": 0.18227860304979326,
+            "mean_absolute_relative_error": 0.3295978419033426,
+            "max_absolute_relative_error": 0.523108347388261
+          },
+          "parameters_log10": [
+            2.1696010142036606,
+            2.434675357686156,
+            3.288260976630393,
+            1.1648044648268157
+          ],
+          "success": true
+        },
+        {
+          "curve": "rate_0.1",
+          "axis": "value",
+          "sign": 1,
+          "test": {
+            "log10_rmse": 0.170764326113969,
+            "mean_absolute_relative_error": 0.3316386008823501,
+            "max_absolute_relative_error": 0.5547816842712572
+          },
+          "parameters_log10": [
+            2.1187955495183113,
+            2.497864539157626,
+            3.33084875060365,
+            1.126147332191243
+          ],
+          "success": true
+        }
+      ],
+      "train_curves": [
+        "rate_0.001",
+        "rate_0.1"
+      ],
+      "heldout_curves": [
+        "rate_0.01"
+      ]
+    },
+    {
+      "id": "fene_p_holdout_0.1",
+      "family": "fene_p",
+      "modes": 1,
+      "cohort": "Sharma2016 full-fat model cheese run15; 150rpm day1; 8.8kJ/kg",
+      "temperature_K": 318.15,
+      "parameters_log10": [
+        1.8006938855929346,
+        2.9008704737275974,
+        3.6538255771349144,
+        1.25397761797179
+      ],
+      "parameters": {
+        "G_Pa": [
+          63.196625011607416
+        ],
+        "tau_s": [
+          795.9219350674409
+        ],
+        "eta_s_Pa_s": 4506.3568231749405,
+        "shape": [
+          20.94641134882361
+        ]
+      },
+      "train": {
+        "log10_rmse": 0.05152083732972991,
+        "mean_absolute_relative_error": 0.0881984348434023,
+        "max_absolute_relative_error": 0.22250847865171308
+      },
+      "holdout": {
+        "log10_rmse": 0.337712827236263,
+        "mean_absolute_relative_error": 1.041184564623677,
+        "max_absolute_relative_error": 2.6751994292561814
+      },
+      "diagnostics": {
+        "success": true,
+        "message": "`gtol` termination condition is satisfied.",
+        "nfev": 8,
+        "valid_starts": 8,
+        "starts": 8,
+        "jacobian_singular_values": [
+          0.7309746880418748,
+          0.4948892705479645,
+          0.17317577734773779,
+          0.10675280242325005
+        ],
+        "jacobian_condition": 6.847358303004825,
+        "bounds_active_indices": [],
+        "near_optimum_log10_parameter_span": [
+          3.917944615849933e-06,
+          6.332585191781703e-06,
+          1.2755898790572928e-06,
+          1.8886081287750045e-06
+        ],
+        "multistart_objectives": [
+          0.15200280983937173,
+          0.05152083732972991,
+          0.05152083733026419,
+          0.1618057060662442,
+          0.051520837336800775,
+          0.15200280913907938,
+          0.05152083733115545,
+          0.16180570696486196
+        ]
+      },
+      "refinement_max_relative": 6.469927780194951e-07,
+      "digitization_sensitivity": [
+        {
+          "curve": "rate_0.001",
+          "axis": "value",
+          "sign": -1,
+          "test": {
+            "log10_rmse": 0.3360693057692329,
+            "mean_absolute_relative_error": 1.031763539760927,
+            "max_absolute_relative_error": 2.6572814849015716
+          },
+          "parameters_log10": [
+            1.7817604441281285,
+            2.901678413647557,
+            3.651725949426905,
+            1.228833175637719
+          ],
+          "success": true
+        },
+        {
+          "curve": "rate_0.001",
+          "axis": "value",
+          "sign": 1,
+          "test": {
+            "log10_rmse": 0.3393210031360591,
+            "mean_absolute_relative_error": 1.0504717164174604,
+            "max_absolute_relative_error": 2.692698267971462
+          },
+          "parameters_log10": [
+            1.8195872111401494,
+            2.9002866144173307,
+            3.655864661244954,
+            1.281926050498284
+          ],
+          "success": true
+        },
+        {
+          "curve": "rate_0.01",
+          "axis": "value",
+          "sign": -1,
+          "test": {
+            "log10_rmse": 0.3288949059786327,
+            "mean_absolute_relative_error": 0.9909139508153469,
+            "max_absolute_relative_error": 2.573763398254957
+          },
+          "parameters_log10": [
+            1.8053692302263082,
+            2.9002865636458974,
+            3.641646635040856,
+            1.281926055078919
+          ],
+          "success": true
+        },
+        {
+          "curve": "rate_0.01",
+          "axis": "value",
+          "sign": 1,
+          "test": {
+            "log10_rmse": 0.34671507816533476,
+            "mean_absolute_relative_error": 1.099380690504673,
+            "max_absolute_relative_error": 2.778995948538176
+          },
+          "parameters_log10": [
+            1.7959783814713268,
+            2.9016785318561955,
+            3.6659439885084564,
+            1.2288331515709336
+          ],
+          "success": true
+        }
+      ],
+      "train_curves": [
+        "rate_0.001",
+        "rate_0.01"
+      ],
+      "heldout_curves": [
+        "rate_0.1"
+      ]
+    },
+    {
+      "id": "linear_ptt_holdout_0.001",
+      "family": "linear_ptt",
+      "modes": 1,
+      "cohort": "Sharma2016 full-fat model cheese run15; 150rpm day1; 8.8kJ/kg",
+      "temperature_K": 318.15,
+      "parameters_log10": [
+        2.7239121236682884,
+        1.3612899445388442,
+        3.224954584969791,
+        -4.999999999999987
+      ],
+      "parameters": {
+        "G_Pa": [
+          529.5562811858471
+        ],
+        "tau_s": [
+          22.97682119235523
+        ],
+        "eta_s_Pa_s": 1678.6284714553183,
+        "shape": [
+          1.0000000000000307e-05
+        ]
+      },
+      "train": {
+        "log10_rmse": 0.11120330366715775,
+        "mean_absolute_relative_error": 0.20180296353749347,
+        "max_absolute_relative_error": 0.4135410634000345
+      },
+      "holdout": {
+        "log10_rmse": 0.3103141651776104,
+        "mean_absolute_relative_error": 0.4271004921916711,
+        "max_absolute_relative_error": 0.7014571954909927
+      },
+      "diagnostics": {
+        "success": true,
+        "message": "`ftol` termination condition is satisfied.",
+        "nfev": 22,
+        "valid_starts": 8,
+        "starts": 8,
+        "jacobian_singular_values": [
+          0.7556895667971762,
+          0.4742619586610694,
+          0.1660935001780957,
+          1.4736961529107978e-06
+        ],
+        "jacobian_condition": 512785.1934094842,
+        "bounds_active_indices": [
+          3
+        ],
+        "near_optimum_log10_parameter_span": [
+          0.00011000904614277829,
+          0.00015708272639169962,
+          4.48629484326446e-05,
+          1.425615181460671e-11
+        ],
+        "multistart_objectives": [
+          0.11120330379666803,
+          0.11120330440917715,
+          0.11120330407755553,
+          0.11120330391496346,
+          0.11120330427066025,
+          0.11120330366715775,
+          0.1112033043195215,
+          0.11120330399720729
+        ]
+      },
+      "refinement_max_relative": 3.5097596615685234e-06,
+      "digitization_sensitivity": [
+        {
+          "curve": "rate_0.01",
+          "axis": "value",
+          "sign": -1,
+          "test": {
+            "log10_rmse": 0.3191053835890161,
+            "mean_absolute_relative_error": 0.42462911872975356,
+            "max_absolute_relative_error": 0.7124740790635083
+          },
+          "parameters_log10": [
+            2.720765673369197,
+            1.3457501768560316,
+            3.2209773670229898,
+            -4.999999999999999
+          ],
+          "success": true
+        },
+        {
+          "curve": "rate_0.01",
+          "axis": "value",
+          "sign": 1,
+          "test": {
+            "log10_rmse": 0.30194020785202974,
+            "mean_absolute_relative_error": 0.4296023724790684,
+            "max_absolute_relative_error": 0.6900368490813276
+          },
+          "parameters_log10": [
+            2.7274107393074014,
+            1.3764026872268265,
+            3.2288335413869067,
+            -4.999999999999999
+          ],
+          "success": true
+        },
+        {
+          "curve": "rate_0.1",
+          "axis": "value",
+          "sign": -1,
+          "test": {
+            "log10_rmse": 0.30932518323645297,
+            "mean_absolute_relative_error": 0.43187000283212795,
+            "max_absolute_relative_error": 0.7000199454969216
+          },
+          "parameters_log10": [
+            2.713191878756482,
+            1.376403903603077,
+            3.2146158666154947,
+            -4.999999999999999
+          ],
+          "success": true
+        },
+        {
+          "curve": "rate_0.1",
+          "axis": "value",
+          "sign": 1,
+          "test": {
+            "log10_rmse": 0.31136903999636584,
+            "mean_absolute_relative_error": 0.42212124245905813,
+            "max_absolute_relative_error": 0.7029048415489186
+          },
+          "parameters_log10": [
+            2.734982203723688,
+            1.345752284638749,
+            3.2351959859955226,
+            -4.999999999999999
+          ],
+          "success": true
+        }
+      ],
+      "train_curves": [
+        "rate_0.01",
+        "rate_0.1"
+      ],
+      "heldout_curves": [
+        "rate_0.001"
+      ]
+    },
+    {
+      "id": "linear_ptt_holdout_0.01",
+      "family": "linear_ptt",
+      "modes": 1,
+      "cohort": "Sharma2016 full-fat model cheese run15; 150rpm day1; 8.8kJ/kg",
+      "temperature_K": 318.15,
+      "parameters_log10": [
+        2.5327722118613125,
+        1.941202842758842,
+        3.206883007578285,
+        -4.999999999999999
+      ],
+      "parameters": {
+        "G_Pa": [
+          341.01400232646097
+        ],
+        "tau_s": [
+          87.33791959966884
+        ],
+        "eta_s_Pa_s": 1610.2118098294425,
+        "shape": [
+          1.0000000000000021e-05
+        ]
+      },
+      "train": {
+        "log10_rmse": 0.16733341422303735,
+        "mean_absolute_relative_error": 0.3469693592098786,
+        "max_absolute_relative_error": 1.2955514065017582
+      },
+      "holdout": {
+        "log10_rmse": 0.1833238398907365,
+        "mean_absolute_relative_error": 0.36931387253957915,
+        "max_absolute_relative_error": 0.47931541599327787
+      },
+      "diagnostics": {
+        "success": true,
+        "message": "`ftol` termination condition is satisfied.",
+        "nfev": 37,
+        "valid_starts": 8,
+        "starts": 8,
+        "jacobian_singular_values": [
+          0.8204670312923006,
+          0.4985107904587073,
+          0.19836414318000645,
+          4.921264815680465e-07
+        ],
+        "jacobian_condition": 1667187.3228160236,
+        "bounds_active_indices": [
+          3
+        ],
+        "near_optimum_log10_parameter_span": [
+          0.001105425421627615,
+          0.0015982070140097004,
+          0.0005156437866231656,
+          0.0
+        ],
+        "multistart_objectives": [
+          0.1673334160575274,
+          0.16733343285848418,
+          0.16733341488490752,
+          0.16733341937770313,
+          0.16733341422303735,
+          0.16733341519057418,
+          0.1673334292083425,
+          0.16733343150231705
+        ]
+      },
+      "refinement_max_relative": 1.4304024794631331e-06,
+      "digitization_sensitivity": [
+        {
+          "curve": "rate_0.001",
+          "axis": "value",
+          "sign": -1,
+          "test": {
+            "log10_rmse": 0.17829862031110724,
+            "mean_absolute_relative_error": 0.35270718624761743,
+            "max_absolute_relative_error": 0.47833523783228227
+          },
+          "parameters_log10": [
+            2.5208228043393532,
+            1.9364011318526064,
+            3.2103206079275233,
+            -4.999999999999999
+          ],
+          "success": true
+        },
+        {
+          "curve": "rate_0.001",
+          "axis": "value",
+          "sign": 1,
+          "test": {
+            "log10_rmse": 0.18838261324334724,
+            "mean_absolute_relative_error": 0.38582373525215474,
+            "max_absolute_relative_error": 0.5041137194721776
+          },
+          "parameters_log10": [
+            2.5435233773400143,
+            1.9476184050906897,
+            3.203920584037761,
+            -4.9999999999991065
+          ],
+          "success": true
+        },
+        {
+          "curve": "rate_0.1",
+          "axis": "value",
+          "sign": -1,
+          "test": {
+            "log10_rmse": 0.18848666677631815,
+            "mean_absolute_relative_error": 0.373400083764122,
+            "max_absolute_relative_error": 0.4967354289479786
+          },
+          "parameters_log10": [
+            2.5293115413922735,
+            1.9476098050365922,
+            3.189699339538307,
+            -4.99999999999977
+          ],
+          "success": true
+        },
+        {
+          "curve": "rate_0.1",
+          "axis": "value",
+          "sign": 1,
+          "test": {
+            "log10_rmse": 0.17815745150534662,
+            "mean_absolute_relative_error": 0.36445282152723024,
+            "max_absolute_relative_error": 0.47892649736940784
+          },
+          "parameters_log10": [
+            2.5350581526764984,
+            1.9363762469733532,
+            3.2245307343643184,
+            -4.999999999999999
+          ],
+          "success": true
+        }
+      ],
+      "train_curves": [
+        "rate_0.001",
+        "rate_0.1"
+      ],
+      "heldout_curves": [
+        "rate_0.01"
+      ]
+    },
+    {
+      "id": "linear_ptt_holdout_0.1",
+      "family": "linear_ptt",
+      "modes": 1,
+      "cohort": "Sharma2016 full-fat model cheese run15; 150rpm day1; 8.8kJ/kg",
+      "temperature_K": 318.15,
+      "parameters_log10": [
+        1.9310636686347693,
+        2.747655652262749,
+        3.6387111661610043,
+        -4.999999999693383
+      ],
+      "parameters": {
+        "G_Pa": [
+          85.32251897517925
+        ],
+        "tau_s": [
+          559.3139512153269
+        ],
+        "eta_s_Pa_s": 4352.22326496975,
+        "shape": [
+          1.0000000007060117e-05
+        ]
+      },
+      "train": {
+        "log10_rmse": 0.06807184508580381,
+        "mean_absolute_relative_error": 0.1387966157546605,
+        "max_absolute_relative_error": 0.2903127805263792
+      },
+      "holdout": {
+        "log10_rmse": 0.3280561910796379,
+        "mean_absolute_relative_error": 1.0021906053921812,
+        "max_absolute_relative_error": 2.5514524421705462
+      },
+      "diagnostics": {
+        "success": true,
+        "message": "`ftol` termination condition is satisfied.",
+        "nfev": 8,
+        "valid_starts": 8,
+        "starts": 8,
+        "jacobian_singular_values": [
+          0.7213817716129431,
+          0.471783052913308,
+          0.12408623492155962,
+          1.1792841067779845e-06
+        ],
+        "jacobian_condition": 611711.6032233211,
+        "bounds_active_indices": [
+          3
+        ],
+        "near_optimum_log10_parameter_span": [
+          6.54225116369922e-06,
+          1.2585961433053683e-05,
+          2.6604445007016864e-06,
+          3.485968846916876e-08
+        ],
+        "multistart_objectives": [
+          0.06807184508623548,
+          0.06807184508580381,
+          0.06807184508637357,
+          0.06807184508615559,
+          0.06807184508651386,
+          0.06807184508618701,
+          0.06807184508925862,
+          0.06807184509485324
+        ]
+      },
+      "refinement_max_relative": 8.771381310168636e-07,
+      "digitization_sensitivity": [
+        {
+          "curve": "rate_0.001",
+          "axis": "value",
+          "sign": -1,
+          "test": {
+            "log10_rmse": 0.32596363060610745,
+            "mean_absolute_relative_error": 0.9919914813299199,
+            "max_absolute_relative_error": 2.5271379058317764
+          },
+          "parameters_log10": [
+            1.923051676516298,
+            2.7347421019225457,
+            3.6357373092752603,
+            -4.999999999644706
+          ],
+          "success": true
+        },
+        {
+          "curve": "rate_0.001",
+          "axis": "value",
+          "sign": 1,
+          "test": {
+            "log10_rmse": 0.3301602224401506,
+            "mean_absolute_relative_error": 1.0124135891722807,
+            "max_absolute_relative_error": 2.5758294676451765
+          },
+          "parameters_log10": [
+            1.939089506858458,
+            2.760724453097582,
+            3.641672090056581,
+            -4.999999999734931
+          ],
+          "success": true
+        },
+        {
+          "curve": "rate_0.01",
+          "axis": "value",
+          "sign": -1,
+          "test": {
+            "log10_rmse": 0.3202853416086908,
+            "mean_absolute_relative_error": 0.9637015425795904,
+            "max_absolute_relative_error": 2.460658612059664
+          },
+          "parameters_log10": [
+            1.924871552836908,
+            2.7607243430696746,
+            3.6274540499146006,
+            -4.9999999996537685
+          ],
+          "success": true
+        },
+        {
+          "curve": "rate_0.01",
+          "axis": "value",
+          "sign": 1,
+          "test": {
+            "log10_rmse": 0.3359938513507159,
+            "mean_absolute_relative_error": 1.041645053119179,
+            "max_absolute_relative_error": 2.6445212761934984
+          },
+          "parameters_log10": [
+            1.937269603463064,
+            2.73474226015501,
+            3.6499553591657,
+            -4.99999999972317
+          ],
+          "success": true
+        }
+      ],
+      "train_curves": [
+        "rate_0.001",
+        "rate_0.01"
+      ],
+      "heldout_curves": [
+        "rate_0.1"
+      ]
+    },
+    {
+      "id": "giesekus_holdout_0.001",
+      "family": "giesekus",
+      "modes": 1,
+      "cohort": "Sharma2016 full-fat model cheese run15; 150rpm day1; 8.8kJ/kg",
+      "temperature_K": 318.15,
+      "parameters_log10": [
+        2.723910239813331,
+        1.3612908325232747,
+        3.22495523292918,
+        -4.999999999999999
+      ],
+      "parameters": {
+        "G_Pa": [
+          529.553984115303
+        ],
+        "tau_s": [
+          22.97686817218387
+        ],
+        "eta_s_Pa_s": 1678.6309759400287,
+        "shape": [
+          1.0000000000000021e-05
+        ]
+      },
+      "train": {
+        "log10_rmse": 0.11120328180920307,
+        "mean_absolute_relative_error": 0.2018028076904653,
+        "max_absolute_relative_error": 0.4135409824259506
+      },
+      "holdout": {
+        "log10_rmse": 0.3103145142269637,
+        "mean_absolute_relative_error": 0.4271007651973108,
+        "max_absolute_relative_error": 0.7014576466739457
+      },
+      "diagnostics": {
+        "success": true,
+        "message": "`ftol` termination condition is satisfied.",
+        "nfev": 22,
+        "valid_starts": 8,
+        "starts": 8,
+        "jacobian_singular_values": [
+          0.7556894779521452,
+          0.4742625227609126,
+          0.16609418719772348,
+          8.704555858368371e-07
+        ],
+        "jacobian_condition": 868153.9762027512,
+        "bounds_active_indices": [
+          3
+        ],
+        "near_optimum_log10_parameter_span": [
+          0.00010508142812648558,
+          0.00015004487633296648,
+          4.285405270465503e-05,
+          6.767919558114954e-13
+        ],
+        "multistart_objectives": [
+          0.11120328180920307,
+          0.11120328252871788,
+          0.11120328232200104,
+          0.11120328181291153,
+          0.11120328218612001,
+          0.11120328231653107,
+          0.11120328250753246,
+          0.11120328203491184
+        ]
+      },
+      "refinement_max_relative": 3.509757989794693e-06,
+      "digitization_sensitivity": [
+        {
+          "curve": "rate_0.01",
+          "axis": "value",
+          "sign": -1,
+          "test": {
+            "log10_rmse": 0.319105896530037,
+            "mean_absolute_relative_error": 0.424629166408755,
+            "max_absolute_relative_error": 0.7124746913713901
+          },
+          "parameters_log10": [
+            2.7207645695212626,
+            1.345749986308081,
+            3.2209776870148743,
+            -4.999999999999999
+          ],
+          "success": true
+        },
+        {
+          "curve": "rate_0.01",
+          "axis": "value",
+          "sign": 1,
+          "test": {
+            "log10_rmse": 0.30194070871251394,
+            "mean_absolute_relative_error": 0.4296023708871344,
+            "max_absolute_relative_error": 0.6900375659519405
+          },
+          "parameters_log10": [
+            2.7274096942705635,
+            1.3764023413505324,
+            3.2288338570172126,
+            -4.999999999999999
+          ],
+          "success": true
+        },
+        {
+          "curve": "rate_0.1",
+          "axis": "value",
+          "sign": -1,
+          "test": {
+            "log10_rmse": 0.3093257148593541,
+            "mean_absolute_relative_error": 0.43187000121446584,
+            "max_absolute_relative_error": 0.7000206393480575
+          },
+          "parameters_log10": [
+            2.7131908339688033,
+            1.3764035573641145,
+            3.2146161821432675,
+            -4.999999999999999
+          ],
+          "success": true
+        },
+        {
+          "curve": "rate_0.1",
+          "axis": "value",
+          "sign": 1,
+          "test": {
+            "log10_rmse": 0.3113696354189949,
+            "mean_absolute_relative_error": 0.4221211170078024,
+            "max_absolute_relative_error": 0.7029056170188932
+          },
+          "parameters_log10": [
+            2.73498165530973,
+            1.3457513042198457,
+            3.2351960839478577,
+            -4.999999999999999
+          ],
+          "success": true
+        }
+      ],
+      "train_curves": [
+        "rate_0.01",
+        "rate_0.1"
+      ],
+      "heldout_curves": [
+        "rate_0.001"
+      ]
+    },
+    {
+      "id": "giesekus_holdout_0.01",
+      "family": "giesekus",
+      "modes": 1,
+      "cohort": "Sharma2016 full-fat model cheese run15; 150rpm day1; 8.8kJ/kg",
+      "temperature_K": 318.15,
+      "parameters_log10": [
+        2.5327823687339035,
+        1.9411875151988232,
+        3.206878195935718,
+        -4.999999999999999
+      ],
+      "parameters": {
+        "G_Pa": [
+          341.02197773582066
+        ],
+        "tau_s": [
+          87.33483723588651
+        ],
+        "eta_s_Pa_s": 1610.1939700431003,
+        "shape": [
+          1.0000000000000021e-05
+        ]
+      },
+      "train": {
+        "log10_rmse": 0.16733336842215502,
+        "mean_absolute_relative_error": 0.3469670726357468,
+        "max_absolute_relative_error": 1.295566069790981
+      },
+      "holdout": {
+        "log10_rmse": 0.18332657592314144,
+        "mean_absolute_relative_error": 0.3693203672447452,
+        "max_absolute_relative_error": 0.47931810635173044
+      },
+      "diagnostics": {
+        "success": true,
+        "message": "`ftol` termination condition is satisfied.",
+        "nfev": 38,
+        "valid_starts": 8,
+        "starts": 8,
+        "jacobian_singular_values": [
+          0.820469807133118,
+          0.4985082127623409,
+          0.19836524321198593,
+          2.6572945224768896e-07
+        ],
+        "jacobian_condition": 3087613.3608567794,
+        "bounds_active_indices": [
+          3
+        ],
+        "near_optimum_log10_parameter_span": [
+          0.001055352775015006,
+          0.001525790391763815,
+          0.0004922862886425072,
+          0.0
+        ],
+        "multistart_objectives": [
+          0.16733336842215502,
+          0.16733338643362441,
+          0.16733336842619007,
+          0.16733336955461886,
+          0.16733336877361402,
+          0.16733337042665622,
+          0.1673333842509285,
+          0.16733338492026079
+        ]
+      },
+      "refinement_max_relative": 1.4307035161031934e-06,
+      "digitization_sensitivity": [
+        {
+          "curve": "rate_0.001",
+          "axis": "value",
+          "sign": -1,
+          "test": {
+            "log10_rmse": 0.1782997772407004,
+            "mean_absolute_relative_error": 0.3527105035462089,
+            "max_absolute_relative_error": 0.4783361073625201
+          },
+          "parameters_log10": [
+            2.52082588757159,
+            1.936396073113573,
+            3.2103191236642825,
+            -4.999999999999999
+          ],
+          "success": true
+        },
+        {
+          "curve": "rate_0.001",
+          "axis": "value",
+          "sign": 1,
+          "test": {
+            "log10_rmse": 0.18838447648096537,
+            "mean_absolute_relative_error": 0.3858284584634619,
+            "max_absolute_relative_error": 0.5041241081529195
+          },
+          "parameters_log10": [
+            2.5435285303424067,
+            1.9476106252063818,
+            3.2039178207035137,
+            -4.999999999999999
+          ],
+          "success": true
+        },
+        {
+          "curve": "rate_0.1",
+          "axis": "value",
+          "sign": -1,
+          "test": {
+            "log10_rmse": 0.18848836875897487,
+            "mean_absolute_relative_error": 0.3734046010169553,
+            "max_absolute_relative_error": 0.49673698143848
+          },
+          "parameters_log10": [
+            2.529316611389911,
+            1.947602120403735,
+            3.1896966294733033,
+            -4.999999999999998
+          ],
+          "success": true
+        },
+        {
+          "curve": "rate_0.1",
+          "axis": "value",
+          "sign": 1,
+          "test": {
+            "log10_rmse": 0.1781587100872,
+            "mean_absolute_relative_error": 0.3644562436010633,
+            "max_absolute_relative_error": 0.47893294723980984
+          },
+          "parameters_log10": [
+            2.5350612231439507,
+            1.9363712065488587,
+            3.224529255932947,
+            -4.999999999999999
+          ],
+          "success": true
+        }
+      ],
+      "train_curves": [
+        "rate_0.001",
+        "rate_0.1"
+      ],
+      "heldout_curves": [
+        "rate_0.01"
+      ]
+    },
+    {
+      "id": "giesekus_holdout_0.1",
+      "family": "giesekus",
+      "modes": 1,
+      "cohort": "Sharma2016 full-fat model cheese run15; 150rpm day1; 8.8kJ/kg",
+      "temperature_K": 318.15,
+      "parameters_log10": [
+        1.9310641356229554,
+        2.7476510770820846,
+        3.638711028547239,
+        -4.999999999853382
+      ],
+      "parameters": {
+        "G_Pa": [
+          85.32261072082984
+        ],
+        "tau_s": [
+          559.3080590177451
+        ],
+        "eta_s_Pa_s": 4352.221885892279,
+        "shape": [
+          1.0000000003376e-05
+        ]
+      },
+      "train": {
+        "log10_rmse": 0.06807172481552279,
+        "mean_absolute_relative_error": 0.13879631101800446,
+        "max_absolute_relative_error": 0.2903128600235543
+      },
+      "holdout": {
+        "log10_rmse": 0.3280560970640014,
+        "mean_absolute_relative_error": 1.0021901207046793,
+        "max_absolute_relative_error": 2.551451326403017
+      },
+      "diagnostics": {
+        "success": true,
+        "message": "`ftol` termination condition is satisfied.",
+        "nfev": 8,
+        "valid_starts": 8,
+        "starts": 8,
+        "jacobian_singular_values": [
+          0.7213819351640781,
+          0.47178340720897444,
+          0.12408707319034941,
+          7.190380716487248e-07
+        ],
+        "jacobian_condition": 1003259.7210186366,
+        "bounds_active_indices": [
+          3
+        ],
+        "near_optimum_log10_parameter_span": [
+          9.19214364869525e-06,
+          1.769893599767869e-05,
+          3.7346373114033327e-06,
+          7.218762920757626e-08
+        ],
+        "multistart_objectives": [
+          0.068071724829811,
+          0.06807172481552279,
+          0.06807172481554816,
+          0.06807172481594712,
+          0.0680717248249983,
+          0.06807172481854781,
+          0.06807172481856726,
+          0.06807172482488892
+        ]
+      },
+      "refinement_max_relative": 8.771364388149294e-07,
+      "digitization_sensitivity": [
+        {
+          "curve": "rate_0.001",
+          "axis": "value",
+          "sign": -1,
+          "test": {
+            "log10_rmse": 0.32596353356812685,
+            "mean_absolute_relative_error": 0.9919909829941913,
+            "max_absolute_relative_error": 2.5271367582220714
+          },
+          "parameters_log10": [
+            1.9230521559933569,
+            2.7347375860162457,
+            3.6357371667804324,
+            -4.999999999824892
+          ],
+          "success": true
+        },
+        {
+          "curve": "rate_0.001",
+          "axis": "value",
+          "sign": 1,
+          "test": {
+            "log10_rmse": 0.3301601314737135,
+            "mean_absolute_relative_error": 1.0124131182614247,
+            "max_absolute_relative_error": 2.575828384007727
+          },
+          "parameters_log10": [
+            1.939089961272185,
+            2.760719818789727,
+            3.6416719572956984,
+            -4.999999999878245
+          ],
+          "success": true
+        },
+        {
+          "curve": "rate_0.01",
+          "axis": "value",
+          "sign": -1,
+          "test": {
+            "log10_rmse": 0.3202852519011082,
+            "mean_absolute_relative_error": 0.9637010865046247,
+            "max_absolute_relative_error": 2.4606575625523472
+          },
+          "parameters_log10": [
+            1.9248720074789616,
+            2.760719708328335,
+            3.627453917056219,
+            -4.999999999837811
+          ],
+          "success": true
+        },
+        {
+          "curve": "rate_0.01",
+          "axis": "value",
+          "sign": 1,
+          "test": {
+            "log10_rmse": 0.3359937531506758,
+            "mean_absolute_relative_error": 1.0416445393506377,
+            "max_absolute_relative_error": 2.6445200930740436
+          },
+          "parameters_log10": [
+            1.9372700821404785,
+            2.734737745750355,
+            3.649955216992709,
+            -4.999999999865719
+          ],
+          "success": true
+        }
+      ],
+      "train_curves": [
+        "rate_0.001",
+        "rate_0.01"
+      ],
+      "heldout_curves": [
+        "rate_0.1"
+      ]
+    },
+    {
+      "id": "lodge_ucm_holdout_0.001",
+      "family": "lodge_ucm",
+      "modes": 1,
+      "cohort": "Sharma2016 full-fat model cheese run15; 150rpm day1; 8.8kJ/kg",
+      "temperature_K": 318.15,
+      "parameters_log10": [
+        2.723918416183172,
+        1.3612776388533856,
+        3.224951752499134
+      ],
+      "parameters": {
+        "G_Pa": [
+          529.563954009382
+        ],
+        "tau_s": [
+          22.976170155926106
+        ],
+        "eta_s_Pa_s": 1678.61752346822,
+        "shape": [
+          0.0
+        ]
+      },
+      "train": {
+        "log10_rmse": 0.11120321785169138,
+        "mean_absolute_relative_error": 0.20180334093657887,
+        "max_absolute_relative_error": 0.41354208708186224
+      },
+      "holdout": {
+        "log10_rmse": 0.3103168684020244,
+        "mean_absolute_relative_error": 0.4270979160783221,
+        "max_absolute_relative_error": 0.7014607573985379
+      },
+      "diagnostics": {
+        "success": true,
+        "message": "`ftol` termination condition is satisfied.",
+        "nfev": 14,
+        "valid_starts": 8,
+        "starts": 8,
+        "jacobian_singular_values": [
+          0.7556918080107518,
+          0.4742620267908993,
+          0.16609601455585798
+        ],
+        "jacobian_condition": 4.549728721856917,
+        "bounds_active_indices": [],
+        "near_optimum_log10_parameter_span": [
+          0.00010133708313153633,
+          0.00014466185649752994,
+          4.134434190428138e-05
+        ],
+        "multistart_objectives": [
+          0.11120321797858052,
+          0.11120321856113646,
+          0.11120321809888009,
+          0.11120321792024457,
+          0.11120321789618477,
+          0.11120321798618758,
+          0.11120321785169138,
+          0.11120321803616263
+        ]
+      },
+      "refinement_max_relative": 3.5092076173803832e-06,
+      "digitization_sensitivity": [
+        {
+          "curve": "rate_0.01",
+          "axis": "value",
+          "sign": -1,
+          "test": {
+            "log10_rmse": 0.31910636504476475,
+            "mean_absolute_relative_error": 0.4246292793818145,
+            "max_absolute_relative_error": 0.7124752483640502
+          },
+          "parameters_log10": [
+            2.720763205153129,
+            1.3457504734703407,
+            3.2209780814064235
+          ],
+          "success": true
+        },
+        {
+          "curve": "rate_0.01",
+          "axis": "value",
+          "sign": 1,
+          "test": {
+            "log10_rmse": 0.30192758438939665,
+            "mean_absolute_relative_error": 0.42962430773269933,
+            "max_absolute_relative_error": 0.6900189352547209
+          },
+          "parameters_log10": [
+            2.7273381077476286,
+            1.3765034067201884,
+            3.2288635042337415
+          ],
+          "success": true
+        },
+        {
+          "curve": "rate_0.1",
+          "axis": "value",
+          "sign": -1,
+          "test": {
+            "log10_rmse": 0.3093262533604877,
+            "mean_absolute_relative_error": 0.43187001590321517,
+            "max_absolute_relative_error": 0.7000213413578409
+          },
+          "parameters_log10": [
+            2.713189646640324,
+            1.3764036781653495,
+            3.2146165337724404
+          ],
+          "success": true
+        },
+        {
+          "curve": "rate_0.1",
+          "axis": "value",
+          "sign": 1,
+          "test": {
+            "log10_rmse": 0.3113674727819151,
+            "mean_absolute_relative_error": 0.4221253842137822,
+            "max_absolute_relative_error": 0.702902801293567
+          },
+          "parameters_log10": [
+            2.7349670942880966,
+            1.3457705558544255,
+            3.235201754802547
+          ],
+          "success": true
+        }
+      ],
+      "train_curves": [
+        "rate_0.01",
+        "rate_0.1"
+      ],
+      "heldout_curves": [
+        "rate_0.001"
+      ]
+    },
+    {
+      "id": "lodge_ucm_holdout_0.01",
+      "family": "lodge_ucm",
+      "modes": 1,
+      "cohort": "Sharma2016 full-fat model cheese run15; 150rpm day1; 8.8kJ/kg",
+      "temperature_K": 318.15,
+      "parameters_log10": [
+        2.532770349168955,
+        1.9412049136779845,
+        3.206883692584769
+      ],
+      "parameters": {
+        "G_Pa": [
+          341.0125397179309
+        ],
+        "tau_s": [
+          87.33833606869699
+        ],
+        "eta_s_Pa_s": 1610.2143495955372,
+        "shape": [
+          0.0
+        ]
+      },
+      "train": {
+        "log10_rmse": 0.1673333140993662,
+        "mean_absolute_relative_error": 0.34696947237005965,
+        "max_absolute_relative_error": 1.2955475001260495
+      },
+      "holdout": {
+        "log10_rmse": 0.18332470087193858,
+        "mean_absolute_relative_error": 0.36931776159611857,
+        "max_absolute_relative_error": 0.4793151192916254
+      },
+      "diagnostics": {
+        "success": true,
+        "message": "`ftol` termination condition is satisfied.",
+        "nfev": 41,
+        "valid_starts": 8,
+        "starts": 8,
+        "jacobian_singular_values": [
+          0.8204670539195765,
+          0.4985114186974662,
+          0.19836472679145417
+        ],
+        "jacobian_condition": 4.1361539785354795,
+        "bounds_active_indices": [],
+        "near_optimum_log10_parameter_span": [
+          0.0011016957917067138,
+          0.0015928068808035434,
+          0.0005139041027852898
+        ],
+        "multistart_objectives": [
+          0.16733331892420708,
+          0.16733333254315141,
+          0.16733331494760093,
+          0.1673333328226688,
+          0.1673333140993662,
+          0.1673333179814178,
+          0.16733331615141264,
+          0.16733332995000455
+        ]
+      },
+      "refinement_max_relative": 1.430360621168525e-06,
+      "digitization_sensitivity": [
+        {
+          "curve": "rate_0.001",
+          "axis": "value",
+          "sign": -1,
+          "test": {
+            "log10_rmse": 0.17829930118079068,
+            "mean_absolute_relative_error": 0.35271068909189823,
+            "max_absolute_relative_error": 0.47833476492527216
+          },
+          "parameters_log10": [
+            2.5208202568174696,
+            1.9364041813929869,
+            3.21032158998799
+          ],
+          "success": true
+        },
+        {
+          "curve": "rate_0.001",
+          "axis": "value",
+          "sign": 1,
+          "test": {
+            "log10_rmse": 0.18838345682749338,
+            "mean_absolute_relative_error": 0.38582760687488954,
+            "max_absolute_relative_error": 0.5041129534612421
+          },
+          "parameters_log10": [
+            2.5435213037221094,
+            1.9476207811328408,
+            3.203921388798656
+          ],
+          "success": true
+        },
+        {
+          "curve": "rate_0.1",
+          "axis": "value",
+          "sign": -1,
+          "test": {
+            "log10_rmse": 0.18848745115585475,
+            "mean_absolute_relative_error": 0.37340384018986184,
+            "max_absolute_relative_error": 0.49673509356459855
+          },
+          "parameters_log10": [
+            2.529309466965328,
+            1.9476121956169703,
+            3.1897001348243457
+          ],
+          "success": true
+        },
+        {
+          "curve": "rate_0.1",
+          "axis": "value",
+          "sign": 1,
+          "test": {
+            "log10_rmse": 0.17815819332248825,
+            "mean_absolute_relative_error": 0.3644564408668294,
+            "max_absolute_relative_error": 0.4789250675074612
+          },
+          "parameters_log10": [
+            2.5350556042784143,
+            1.9363792978455152,
+            3.2245317168248624
+          ],
+          "success": true
+        }
+      ],
+      "train_curves": [
+        "rate_0.001",
+        "rate_0.1"
+      ],
+      "heldout_curves": [
+        "rate_0.01"
+      ]
+    },
+    {
+      "id": "lodge_ucm_holdout_0.1",
+      "family": "lodge_ucm",
+      "modes": 1,
+      "cohort": "Sharma2016 full-fat model cheese run15; 150rpm day1; 8.8kJ/kg",
+      "temperature_K": 318.15,
+      "parameters_log10": [
+        1.931064987529846,
+        2.747645421085423,
+        3.6387107818449773
+      ],
+      "parameters": {
+        "G_Pa": [
+          85.32277808881243
+        ],
+        "tau_s": [
+          559.3007749649948
+        ],
+        "eta_s_Pa_s": 4352.219413600498,
+        "shape": [
+          0.0
+        ]
+      },
+      "train": {
+        "log10_rmse": 0.06807155193617415,
+        "mean_absolute_relative_error": 0.138795850353917,
+        "max_absolute_relative_error": 0.29031322959560857
+      },
+      "holdout": {
+        "log10_rmse": 0.3280559286948919,
+        "mean_absolute_relative_error": 1.0021892537561752,
+        "max_absolute_relative_error": 2.551449326387464
+      },
+      "diagnostics": {
+        "success": true,
+        "message": "`ftol` termination condition is satisfied.",
+        "nfev": 8,
+        "valid_starts": 8,
+        "starts": 8,
+        "jacobian_singular_values": [
+          0.7213821595836087,
+          0.47178386665735333,
+          0.12408812774846585
+        ],
+        "jacobian_condition": 5.813466386130783,
+        "bounds_active_indices": [],
+        "near_optimum_log10_parameter_span": [
+          5.931880781684384e-06,
+          1.1435284365646226e-05,
+          2.4069477624344415e-06
+        ],
+        "multistart_objectives": [
+          0.06807155193635402,
+          0.06807155193617415,
+          0.06807155193953783,
+          0.0680715519425537,
+          0.0680715519518896,
+          0.0680715519477457,
+          0.06807155194101353,
+          0.06807155193701153
+        ]
+      },
+      "refinement_max_relative": 8.771396240447871e-07,
+      "digitization_sensitivity": [
+        {
+          "curve": "rate_0.001",
+          "axis": "value",
+          "sign": -1,
+          "test": {
+            "log10_rmse": 0.32596335954819144,
+            "mean_absolute_relative_error": 0.9919900902992292,
+            "max_absolute_relative_error": 2.527134698183108
+          },
+          "parameters_log10": [
+            1.923053035682145,
+            2.734731988546582,
+            3.6357369109553623
+          ],
+          "success": true
+        },
+        {
+          "curve": "rate_0.001",
+          "axis": "value",
+          "sign": 1,
+          "test": {
+            "log10_rmse": 0.3301599687459883,
+            "mean_absolute_relative_error": 1.0124122770229242,
+            "max_absolute_relative_error": 2.5758264439128333
+          },
+          "parameters_log10": [
+            1.939090785682284,
+            2.760714104517184,
+            3.64167171958487
+          ],
+          "success": true
+        },
+        {
+          "curve": "rate_0.01",
+          "axis": "value",
+          "sign": -1,
+          "test": {
+            "log10_rmse": 0.3202850914241124,
+            "mean_absolute_relative_error": 0.9637002716545273,
+            "max_absolute_relative_error": 2.4606556832990703
+          },
+          "parameters_log10": [
+            1.9248728323884525,
+            2.7607139930846416,
+            3.6274536791375334
+          ],
+          "success": true
+        },
+        {
+          "curve": "rate_0.01",
+          "axis": "value",
+          "sign": 1,
+          "test": {
+            "log10_rmse": 0.3359935768864224,
+            "mean_absolute_relative_error": 1.0416436182122661,
+            "max_absolute_relative_error": 2.6445179674242754
+          },
+          "parameters_log10": [
+            1.937270960945256,
+            2.73473214994938,
+            3.649954961521235
+          ],
+          "success": true
+        }
+      ],
+      "train_curves": [
+        "rate_0.001",
+        "rate_0.01"
+      ],
+      "heldout_curves": [
+        "rate_0.1"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,98 @@
+{
+  "schema_version": 1,
+  "date": "2026-09-05",
+  "point_count": 34,
+  "measurements_sha256": "dc60d46056d0758691b3cbfc49eea58e411e827ec36d5ff71ae19beb4c2ec938",
+  "calibration_sha256": "9061141cadbe2308851979679580f7e139c96c8c1169585ba771ed64b52d49c7",
+  "source_sha256": "5458afdeb0589178415237affd74004af71e13daf3db8552c0720ffd882366f2",
+  "source_url": "https://mro.massey.ac.nz/server/api/core/bitstreams/466b21ea-904c-435e-a33e-eb7cccd894a7/content",
+  "source_title": "Prateek Sharma (2016), Shear work induced changes in the rheology of model Mozzarella cheeses, Massey PhD thesis",
+  "extraction": "Colored measured symbols; raster bounding-box centers with manually constrained windows; black model lines excluded. See digitize.py and calibration.json. Both final overlays inspected.",
+  "uncertainty": "3px digitization sensitivity in each axis; not experimental uncertainty; no bootstrap of pixels",
+  "datasets": {
+    "sharma2016_fig5_2a": {
+      "classification": "quantitative_control",
+      "cohort": "Sharma2016 full-fat model cheese run15; 150rpm day1; 8.8kJ/kg",
+      "target_cohort": false,
+      "source": "sharma2016",
+      "overlay_reviewed": true,
+      "overlay_review_date": "2026-09-05",
+      "composition_g_per_100g": {
+        "moisture": 52.8,
+        "fat": 23.2,
+        "protein": 20.7,
+        "salt": 1.43,
+        "ash": 2.21
+      },
+      "composition_location": "Table4.1 printed p67 run15",
+      "manufacture": "25 kg batch; protein gel, cream, water, salt; steam preworking to70 C then150rpm working; run15 sampled635 s; rapid salt-ice-water cooling",
+      "calcium": null,
+      "pH": null,
+      "experimental_sd": null,
+      "temperature_K": 343.15,
+      "protocol": "saos",
+      "figure": "5.2a",
+      "printed_page": 99,
+      "pdf_page": 138,
+      "method_location": "5.2.3 printed p96",
+      "instrument": "Anton Paar MCR301 PP20/P2 serrated20mm plates and Peltier hood",
+      "sample": "20mm diameter, approximately2mm thickness;1N normal force sets gap at20 C; soybean oil perimeter",
+      "history": "2min equilibration at test temperature; refrigerated up to7days or frozen at-20 C (section4.2.2 does not resolve branch for each plotted sample)",
+      "input": "strain amplitude0.002; descending100 to0.01 Hz sweep; only0.1 to10 Hz markers plotted in selected panel",
+      "assumptions": [
+        "stationary linear response over sweep",
+        "isothermal sample as stated by methods",
+        "sample storage branch unresolved; no cross-temperature parameter linkage"
+      ],
+      "replicates": "at least duplicate; means plotted",
+      "limitations": [
+        "No experimental error bars in selected figure",
+        "Printed discussion swaps fitted exponents relative to panel labels; extract markers using legend and Hz axis, never regression equations",
+        "Other work levels in panels b-d are separate states, not held-out replicates"
+      ]
+    },
+    "sharma2016_fig8_4": {
+      "classification": "quantitative_control",
+      "cohort": "Sharma2016 full-fat model cheese run15; 150rpm day1; 8.8kJ/kg",
+      "target_cohort": false,
+      "source": "sharma2016",
+      "overlay_reviewed": true,
+      "overlay_review_date": "2026-09-05",
+      "composition_g_per_100g": {
+        "moisture": 52.8,
+        "fat": 23.2,
+        "protein": 20.7,
+        "salt": 1.43,
+        "ash": 2.21
+      },
+      "composition_location": "Table4.1 printed p67 run15",
+      "manufacture": "25 kg batch; protein gel, cream, water, salt; steam preworking to70 C then150rpm working; run15 sampled635 s; rapid salt-ice-water cooling",
+      "calcium": null,
+      "pH": null,
+      "experimental_sd": null,
+      "temperature_K": 318.15,
+      "protocol": "biaxial_startup",
+      "figure": "8.4",
+      "printed_page": 167,
+      "pdf_page": 206,
+      "method_location": "8.2.1-8.2.2 printed pp162-164",
+      "instrument": "Anton Paar MCR302 in compression mode;25mm smooth plates, non-sticky plastic film and mineral oil",
+      "sample": "25mm discs; exponentially decreasing height H=H0 exp(-2 rate t); reported viscosity assumes slip and homogeneous biaxial extension",
+      "history": "frozen after preparation;thawed at4 C at least3days;2min equilibration45 C",
+      "input": "rate=0.001,0.01,0.1 1/s; iso-strain values0.01,0.1,0.5,0.9; time=strain/rate",
+      "assumptions": [
+        "initial conformation relaxed and isotropic after conditioning",
+        "perfect slip and homogeneous kinematics inferred by authors",
+        "constant effective material properties during each test"
+      ],
+      "replicates": "Not specified for this figure",
+      "limitations": [
+        "Conditional material control: slip not independently established throughout deformation",
+        "No matched45 C relaxation spectrum (author explicitly states absence p164)",
+        "Strain>1 excluded; lubrication thinning reported there",
+        "Biaxial squeeze extension does not validate uniaxial strand thinning, fracture or spoon adhesion",
+        "Iso-strain markers are summaries of the same transient curve, not independent replicates"
+      ]
+    }
+  }
+}
