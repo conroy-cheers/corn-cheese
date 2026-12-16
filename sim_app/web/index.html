@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Corn cheese</title>
+  <link rel="icon" href="data:,">
+  <style>
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }
+    #skillet:not([hidden]) { display: block; width: 100%; height: 100%; touch-action: none; outline: none; }
+    /* Match the fitted orthographic camera before WASM and WebGPU are ready. */
+    #opening { position: fixed; inset: 0; background: #000; pointer-events: none; container-type: size; }
+    #opening canvas { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+                   width: min(100%, 100cqh / 0.71); }
+    #opening.ready { opacity: 0; visibility: hidden; transition: opacity 100ms linear, visibility 100ms; }
+    #fallback:not([hidden]) {
+      position: fixed; inset: 0; display: grid; place-items: center; overflow: hidden;
+      isolation: isolate; background: #000; color: white; pointer-events: none; user-select: none;
+      text-align: center; font-family: system-ui, sans-serif;
+    }
+    #fallback canvas { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -2; }
+    #fallback [role="status"] {
+      position: relative; transform: translateY(-12vmin); text-shadow: 0 1px 6px #000;
+    }
+    #fallback [role="status"]::before {
+      content: ""; position: absolute; inset: -65% -35%; z-index: -1;
+      background: radial-gradient(ellipse at center, #000f 0%, #000b 48%, transparent 72%);
+    }
+    #fallback h1 { margin: 0; font-size: clamp(1.25rem, min(6vw, 8vh), 2.625rem); line-height: 1.12;
+                   font-weight: 600; letter-spacing: -0.045em; }
+    #fallback p { margin: 0.55em 0 0; font-size: clamp(0.9rem, min(3vw, 4vh), 1.25rem); color: #d0d0d0; }
+    #fallback:not([hidden]) ~ #status { display: none; }
+    #status:not(:empty) { position: fixed; inset: 0; padding: 8%; overflow: auto; color: #4a3122;
+                          font: 1rem/1.5 system-ui, sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; background: #fffaf4; }
+  </style>
+</head>
+<body>
+  <canvas id="skillet" tabindex="0" aria-label="Corn cheese. Hold and drag to stir, release to scoop. Press H for controls."></canvas>
+  <div id="opening" aria-hidden="true"></div>
+  <div id="fallback" hidden>
+    <canvas aria-hidden="true"></canvas>
+    <div role="status">
+      <h1>WebGPU not available :(</h1>
+      <p>Get a newer browser</p>
+    </div>
+  </div>
+  <div id="status" role="alert"></div>
+  <script type="module">
+    document.getElementById('skillet').addEventListener('contextmenu', event => event.preventDefault());
+    const status = document.getElementById('status');
+    function report(message) {
+      if (!status.textContent) status.textContent = message;
+    }
+    window.addEventListener('error', e => report(e.message));
+    window.addEventListener('unhandledrejection', e => report(String(e.reason)));
+    const bindings = import('./sim_app.js');
+    if (!navigator.gpu) {
+      bindings.then(m => m.showFallback()).catch(error => report(String(error)));
+    } else {
+      // The small indexed draw can run while the main module downloads.
+      const preview = bindings.then(m => m.opening(document.getElementById('opening')))
+        .catch(error => console.warn('Wireframe preview unavailable', error));
+      // Download in parallel. Give the preview a chance to present before
+      // the much larger simulation pipelines occupy the GPU queue.
+      const wasm = fetch('./sim_app_bg.wasm').then(response =>
+        response.headers.get('content-type') === 'application/wasm'
+          ? WebAssembly.compileStreaming(response) : response);
+      Promise.all([bindings, wasm])
+        .then(async ([app, module]) => {
+          await Promise.race([preview, new Promise(resolve => setTimeout(resolve, 150))]);
+          await app.default({ module_or_path: module });
+        }).catch(error => report(String(error)));
+    }
+  </script>
+</body>
+</html>

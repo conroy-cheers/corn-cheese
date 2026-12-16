@@ -8,22 +8,24 @@ var<workgroup> strandTag: u32;
 
 fn beginPull(k:u32, link:Link, guide:Draping, last:u32) {
     let owner = k/3u;
+    // A worker can build another strand after one with valid history.
+    elapsed = 0u;
     strandTag = 1u+2u*owner;
-    let stamp = motor.stats.y+1.;
+    let stamp = frameIndex()+1.;
     let head = mesh.roots[owner].head;
     // A pause, a material toggle or a comparison redraw must not advance
     // the ring history twice. A reset also invalidates the image history.
     let slot = select(1u-head,head,mesh.roots[owner].history[head].stamp==stamp);
     writeSlot = slot;
     let old = 1u-slot;
-    let ticks = (stamp-mesh.roots[owner].history[old].stamp)/f32(u.counts.z);
+    let ticks = (stamp-mesh.roots[owner].history[old].stamp);
     let age = mesh.roots[owner].history[old].age;
     let bend = select(0u,select(1u,2u,guide.reverse),guide.guided);
     let key = link.j | ((k%3u)<<16u) | (bend<<18u);
     // Rejected matches include new pulls, cuts, slot reuse and a change
     // in how the pull is routed around the lip.
-    if (ticks==1. || ticks==2.) && age>0. && link.activeTime>age &&
-        abs((link.activeTime-age)-ticks/60.)<0.001 && mesh.roots[owner].history[old].key==key {
+    if (ticks>=1. && ticks<=MAX_TICKS && ticks==floor(ticks)) && age>0. && link.activeTime>age &&
+        abs((link.activeTime-age)-ticks*tickSeconds())<0.001 && mesh.roots[owner].history[old].key==key {
         elapsed = u32(ticks);
     }
     mesh.roots[owner].head = slot;

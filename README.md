@@ -1,19 +1,52 @@
 # Corn cheese
 
-## Interactive 3D bowl
+[Play in a WebGPU browser](https://corncheese.org/)
 
-The new [GPU bowl](docs/bowl.md) is opt-in. It simulates a mixed bed of corn and cheese with a concave spoon, an orbit camera and physical threads. Cheese gathers on individual kernel surfaces and drains as they turn. [Compare the coating](docs/bowl.md#inspecting-the-cheese) on a paused scoop. The existing continuum and legacy modes remain available. The [implementation plan](docs/interactive-bowl-plan.md) describes the targets and alternatives.
+## Interactive 3D skillet
 
-```bash
-nix develop
-# On NixOS only, if the host Vulkan driver needs a newer glibc than the shell
-export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER=./scripts/host-glibc
+The [GPU simulation](docs/bowl.md) serves corn cheese in a small cast-iron skillet. Orbit the camera and scoop up kernels and cheese strands with the steel spoon. Cheese gathers on individual kernel surfaces and drains as they turn. [Compare the coating](docs/bowl.md#inspecting-the-cheese) on a paused scoop. The existing continuum and legacy modes remain available. The [implementation plan](docs/interactive-bowl-plan.md) describes the targets and alternatives.
 
-cargo run --release -p sim_app -- --bowl
-cargo run --release -p sim_bench -- --bowl --scene scoop --steps 600 --accept --check-contacts
+### Run with Nix
+
+From this checkout, `nix run` launches the desktop skillet. `nix run .#web` serves the browser version at [localhost](http://127.0.0.1:8000/). Both use the locked dependencies and build without a development shell.
+
+```sh
+nix run . -- --spacing 0.002 --screen-fluid
+nix run .#bench -- --bowl --scene scoop --steps 600 --accept --check-contacts
 ```
 
-Choose **Replay scoop** for a ten-second demonstration or **Replay cheese pull** for a slower close-up based on [reference footage](docs/bowl.md#reference-footage). To try it yourself, press **D** to dip, left-drag toward the center, press **L** to lift, then **P** to pour. Shift-drag vertically to lift or horizontally to tilt. Right-drag to orbit. Space pauses, R resets and H hides the controls. See [controls, tests and remaining limits](docs/bowl.md).
+`nix build` produces `result/bin/sim_app` and `result/bin/sim_bench`, plus a Linux desktop entry. Use `nix develop` for the Cargo commands in this repository and `nix develop .#research` for the material experiments.
+
+The skillet opens in white wireframe on black. Over five seconds the cork, cast iron, corn, cheese, spoon and tabletop fade into full color. You can interact throughout the fade.
+
+[Aim with the pointer](docs/bowl.md#assisted-controls), hold and drag to stir, then release to scoop. Release early to cancel. Hold the right button to pour. Shift-drag or middle-drag to orbit. **H** toggles the menu, **Space** pauses and **R** resets.
+
+Physics advances once per unpaused frame using elapsed time. The solver divides long intervals into smaller steps. On desktop, `--hz 400` and `--hz 1000` select rendering and presentation presets. The [benchmark](docs/bowl.md#400-hz-on-native-wgpu) still supports fixed clocks. Add `--intro` to a bowl benchmark to capture the reveal in simulation time. For [finer cheese](docs/bowl.md#fine-spacing), choose **Ingredients → Spacing → 2.0 mm** or add `--spacing 0.002` to either command.
+
+### Browser build
+
+Build the static site for deployment or start the packaged preview server on a custom port.
+
+```sh
+nix build .#web -o result-web
+nix run .#web -- 8080
+```
+
+Open [the preview](http://127.0.0.1:8080/) in a WebGPU browser. On a touch screen, hold and drag with one finger and release to lift. Serve the contents of `result-web/` over HTTPS on other devices. The [browser and desktop apps](docs/bowl.md#frame-scheduling) share the wgpu solver and assisted controls.
+
+If WebGPU is missing or cannot provide a device, WebGL2 shows the wireframe rotating without controls. If both APIs are unavailable, the browser still displays the compatibility message.
+
+The wireframe follows the edges of the rendered triangles. During the fade it tracks the live simulation. While WebAssembly loads, a separate WebGPU pipeline draws a baked snapshot of the mobile preset. The WebGL2 fallback rotates that same snapshot. It includes the reconstructed cheese and kernel skins, so the food can shift slightly when the live simulation takes over. The build bundles the mesh and shared wire shader into `sim_app.js` so the public site needs only the HTML, JavaScript and WASM paths. After changing the opening camera, models or reconstruction, regenerate the snapshot on a machine with a working GPU using `nix run .#bench -- --bowl --opening-mesh sim_app/web/opening.mesh`.
+
+`nix flake check` runs the workspace tests and validates the generated JavaScript and WASM. For a live GPU test on Linux, run `nix run .#check-web -- http://127.0.0.1:8080/` while the preview is running.
+
+### Diagnostics
+
+Press **H** to access **Replay scoop**, **Replay cheese pull** and the diagnostic tools.
+
+To isolate flicker during a lift, open [Diagnostics → Scene layers](docs/bowl.md#isolating-flicker) and click **Solo** beside Strands, Webbing or Spoon. You can change lighting, surface reconstruction, coating and sampling while paused. **Restore visuals** keeps the current scoop.
+
+**Diagnostics → Sampling & motion → [Kernel occlusion culling](docs/bowl.md#kernel-occlusion-culling)** skips hidden kernels in the camera color pass. Single-sample launches enable it by default. Diagnostics shows the number skipped as you orbit.
 
 ## Material-model research
 
@@ -25,7 +58,7 @@ The new implementation is in `sim_core/src/continuum`. It simulates material def
 
 ```bash
 nix develop
-cargo run -p sim_app --release
+cargo run -p sim_app --release -- --continuum
 ```
 
 Left-drag moves the spoon, the wheel changes its height, Shift-wheel tilts it for pouring, and right-drag tilts/rotates the camera. Releasing the mouse leaves the spoon in place. Space pauses, R resets. The panel provides real-time/accelerated cooling, temperature hold, an overhead-view reset, a tensile specimen, and material controls.
@@ -36,7 +69,7 @@ The CPU reference solver runs on a worker thread, independently of the GPU rende
 cargo run -p sim_bench --release -- --continuum --scene scoop --spacing 0.018 --steps 360 --capture /tmp/cheese --sequence
 cargo run -p sim_bench --release -- --continuum --scene tensile --spacing 0.008 --steps 600 --csv /tmp/tensile.csv
 cargo run -p sim_bench --release -- --continuum --scene cooling --spacing 0.018 --steps 600
-cargo run -p sim_app --release -- --smoke-frames 120
+cargo run -p sim_app --release -- --continuum --smoke-frames 120
 ```
 
 ## Legacy GPU prototype
@@ -52,7 +85,7 @@ nix develop
 cargo run -p sim_app --release -- --legacy
 ```
 
-The existing Nix shell provides Rust, native window-system libraries, and the Vulkan loader. A compute-capable GPU is required. The wasm tools remain in the shell, but this implementation currently ships a native desktop entry point, not a browser build.
+The existing Nix shell provides Rust, native window-system libraries, and the Vulkan loader. A compute-capable GPU is required. The legacy comparison is desktop-only.
 
 - **Left-drag:** move the spoon through the food.
 - **Scroll:** raise or lower the spoon while dragging; attached cheese lifts with it.

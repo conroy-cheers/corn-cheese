@@ -1,32 +1,63 @@
 //! A history of shaded bowl pixels, separate from the solver and the UI.
-use super::Controls;
+use super::{Config, Controls};
 use crate::continuum::render::RenderSettings;
 use glam::Mat4;
 use std::cell::Cell;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 use wgpu::{Device, TextureFormat, TextureView};
+
+static NEXT_EPOCH: AtomicU32 = AtomicU32::new(1);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Frame {
     epoch: u32,
-    tick: u64,
+    pub(super) tick: u64,
+    pub(super) elapsed: Duration,
+    pub(super) delta: Duration,
+    pub(super) steps: u64,
+    pub(super) substeps: u32,
+    hz: u32,
+    max_ticks: u32,
 }
 
 impl Frame {
     // A renderer can outlive a bowl, a reset and a checkpoint restore.
-    pub(super) fn new() -> Self {
-        static NEXT: AtomicU32 = AtomicU32::new(1);
+    pub(super) fn new(config: Config) -> Self {
         Self {
-            epoch: NEXT.fetch_add(1, Ordering::Relaxed),
+            epoch: NEXT_EPOCH.fetch_add(1, Ordering::Relaxed),
             tick: 0,
+            elapsed: Duration::ZERO,
+            delta: Duration::ZERO,
+            steps: 0,
+            substeps: config.substeps,
+            hz: config.hz,
+            max_ticks: config.motion_ticks(),
         }
     }
 
     pub(super) fn next(self) -> Self {
         Self {
             tick: self.tick + 1,
+            steps: self.steps + u64::from(self.substeps),
+            elapsed: self.elapsed + Duration::from_secs_f64(1. / f64::from(self.hz)),
             ..self
         }
+    }
+
+    pub(super) fn advance(self, delta: Duration, substeps: u32) -> Self {
+        Self {
+            tick: self.tick + 1,
+            elapsed: self.elapsed + delta,
+            delta,
+            steps: self.steps + u64::from(substeps),
+            substeps,
+            ..self
+        }
+    }
+
+    pub(super) fn invalidate_history(&mut self) {
+        self.epoch = NEXT_EPOCH.fetch_add(1, Ordering::Relaxed);
     }
 }
 
@@ -35,18 +66,54 @@ struct View {
     frame: Frame,
     camera: Mat4,
     material: (super::Coating, bool, f32),
+    visuals: super::Visuals,
     strand_motion: bool,
     fluid_motion: bool,
 }
 
+impl View {
+    fn new(settings: RenderSettings, frame: Frame, u: Controls) -> Self {
+        View {
+            frame,
+            camera: settings.camera.matrix(settings.aspect),
+            material: (u.coating, u.show_coating, u.wetting),
+            visuals: u.visuals,
+            strand_motion: u.strand_motion,
+            fluid_motion: u.fluid_motion,
+        }
+    }
+}
+
 #[derive(Default, Clone, Copy)]
-struct History {
+pub(super) struct History {
     current: Option<View>,
     previous: Option<View>,
     write: usize,
 }
 
 impl History {
+    /// The projected surface has its own buffers, but must follow the same
+    /// previous distinct frame and invalidation rules as the final resolve.
+    pub(super) fn surface(
+        &mut self,
+        settings: RenderSettings,
+        frame: Frame,
+        u: Controls,
+    ) -> (usize, f32, f32) {
+        let view = View::new(settings, frame, u);
+        if !u.temporal || !u.fluid_motion {
+            *self = Self::default();
+            return (0, 0., 0.);
+        }
+        let (_, weight) = self.advance(view);
+        let last = self.previous.unwrap_or(view);
+        (
+            self.write,
+            frame.tick.saturating_sub(last.frame.tick) as f32,
+            weight,
+        )
+    }
+
     // Redrawing the same tick always reads the same previous image. Orbiting
     // while paused can change the camera, but never accumulates extra samples.
     fn advance(&mut self, view: View) -> (Mat4, f32) {
@@ -58,16 +125,28 @@ impl History {
         if let Some(last) = self.previous
             && last.frame.epoch == view.frame.epoch
             && last.material == view.material
+            && last.visuals == view.visuals
             && last.strand_motion == view.strand_motion
             && last.fluid_motion == view.fluid_motion
-            && let Some(ticks @ 1..=2) = view.frame.tick.checked_sub(last.frame.tick)
+            && let Some(ticks) = view.frame.tick.checked_sub(last.frame.tick)
+            && (1..=u64::from(view.frame.max_ticks)).contains(&ticks)
         {
             let reprojection = if last.camera == view.camera {
                 Mat4::IDENTITY
             } else {
                 last.camera * view.camera.inverse()
             };
-            return (reprojection, 0.86_f32.powi(ticks as i32));
+            let age = if view.frame.delta.is_zero() {
+                ticks as f32 * 60. / view.frame.hz as f32
+            } else {
+                view.frame
+                    .elapsed
+                    .saturating_sub(last.frame.elapsed)
+                    .as_secs_f32()
+                    * 60.
+            }
+            .max(1.);
+            return (reprojection, 0.86_f32.powf(age));
         }
         (Mat4::IDENTITY, 0.)
     }
@@ -220,13 +299,7 @@ impl Resolve {
         u: Controls,
     ) {
         let mut history = self.history.get();
-        let (matrix, weight) = history.advance(View {
-            frame,
-            camera: settings.camera.matrix(settings.aspect),
-            material: (u.coating, u.show_coating, u.wetting),
-            strand_motion: u.strand_motion,
-            fluid_motion: u.fluid_motion,
-        });
+        let (matrix, weight) = history.advance(View::new(settings, frame, u));
         self.history.set(history);
         let mut data = [0f32; 36];
         data[..16].copy_from_slice(&matrix.to_cols_array());
@@ -272,12 +345,44 @@ mod tests {
     use crate::continuum::render::Camera;
 
     #[test]
+    fn surface_history_advances_once_per_tick_and_respects_diagnostics() {
+        let mut history = History::default();
+        let settings = RenderSettings {
+            camera: Camera::default(),
+            aspect: 1.,
+            temperature: false,
+        };
+        let u = Controls::default();
+        let frame = Frame::new(Config::default());
+        assert_eq!(history.surface(settings, frame, u).2, 0.);
+        let next = frame.next();
+        let sample = history.surface(settings, next, u);
+        assert_eq!(sample.1, 1.);
+        assert!(sample.2 > 0.);
+        assert_eq!(history.surface(settings, next, u), sample);
+        for off in [
+            Controls {
+                temporal: false,
+                ..u
+            },
+            Controls {
+                fluid_motion: false,
+                ..u
+            },
+        ] {
+            assert_eq!(history.surface(settings, next, off).2, 0.);
+            assert_eq!(history.surface(settings, next.next(), u).2, 0.);
+        }
+    }
+
+    #[test]
     fn history_reprojects_the_last_distinct_tick_and_rejects_cuts() {
         let mut history = History::default();
         let mut v = View {
-            frame: Frame::new(),
+            frame: Frame::new(Config::default()),
             camera: Camera::default().matrix(1.5),
             material: (super::super::Coating::Hybrid, true, 1.),
+            visuals: Default::default(),
             strand_motion: true,
             fluid_motion: true,
         };
@@ -301,6 +406,10 @@ mod tests {
         assert_eq!(history.advance(v).1, 0.);
         v.fluid_motion = true;
         assert_eq!(history.advance(v).1, weight);
+        v.visuals.set(crate::bowl::Effect::Shadows, false);
+        assert_eq!(history.advance(v).1, 0.);
+        v.visuals = Default::default();
+        assert_eq!(history.advance(v).1, weight);
         v.material.1 = false;
         assert_eq!(history.advance(v).1, 0.);
         v.frame = v.frame.next().next();
@@ -308,7 +417,7 @@ mod tests {
         assert!(after_two > 0. && after_two < weight);
         v.frame = v.frame.next().next().next();
         assert_eq!(history.advance(v).1, 0.);
-        v.frame = Frame::new();
+        v.frame = Frame::new(Config::default());
         assert_eq!(history.advance(v).1, 0.);
     }
 
@@ -413,7 +522,7 @@ mod tests {
             crate::read_buffer(&d, &q, &pixel, 4).unwrap()[0]
         };
         let render = |frame, red, z| sample(frame, red, z, [0; 4]);
-        let start = Frame::new();
+        let start = Frame::new(Config::default());
         assert_eq!(render(start, 120, 0.46), 120);
         let held = start.next();
         let stable = render(held, 126, 0.46);
@@ -422,10 +531,10 @@ mod tests {
         let revealed = held.next();
         assert_eq!(render(revealed, 126, 0.47), 126);
         assert_eq!(render(revealed.next(), 12, 0.47), 12);
-        assert_eq!(render(Frame::new(), 18, 0.47), 18);
+        assert_eq!(render(Frame::new(Config::default()), 18, 0.47), 18);
 
         // Same color and depth, different branch or reconstruction interval.
-        let start = Frame::new();
+        let start = Frame::new(Config::default());
         let still = [16384, 16384, 16384, 7];
         assert_eq!(sample(start, 120, 0.46, still), 120);
         let next = start.next();
@@ -447,7 +556,7 @@ mod tests {
 
         // Confidence is independent of the owner. A prior low-confidence
         // surface is still fluid, but it must never bleed onto revealed steel.
-        let fluid = Frame::new();
+        let fluid = Frame::new(Config::default());
         let low = [16384, 16384, 16384, 0xff00];
         let high = [16384, 16384, 16384, 0xffff];
         assert_eq!(sample(fluid, 120, 0.46, low), 120);
@@ -464,5 +573,15 @@ mod tests {
         two[3] = 0xffff;
         assert_eq!(sample(fluid, 120, 0.46, high), 120);
         assert!(sample(fluid.next().next(), 126, 0.47, two) <= 123);
+
+        // At 400 Hz a desktop redraw can span up to eight ticks.
+        // The high bits of all three coordinates carry the interval.
+        let fast = Frame::new(Config::for_hz(400).unwrap());
+        assert_eq!(sample(fast, 120, 0.46, high), 120);
+        let after = Frame { tick: 8, ..fast };
+        assert_eq!(sample(after, 126, 0.46, high), 126);
+        let eight = [49152, 49152, 49152, 0xffff];
+        assert!(sample(after, 126, 0.46, eight) <= 123);
+        assert_eq!(sample(Frame { tick: 17, ..fast }, 132, 0.46, eight), 132);
     }
 }

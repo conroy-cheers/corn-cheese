@@ -26,9 +26,10 @@ fn accumulate(pixel: vec2i, z: f32, now: vec3f, back: vec4u, coverage: u32)->vec
     var motionWeight = select(0.,1.,moving);
     if moving {
         // The displacement belongs to a particular reconstruction interval.
-        // Accept only the matching image, including two-tick desktop frames.
-        if confidence==0. || back.x==0u || f32(1u+(back.x>>15u))!=u.ticks { return now; }
-        let delta = (vec3f(f32(back.x&32767u),vec2f(back.yz))-16384.)*0.000002;
+        // Accept only the matching image, including multi-tick desktop frames.
+        let span = 1u+(back.x>>15u)+2u*(back.y>>15u)+4u*(back.z>>15u);
+        if confidence==0. || back.x==0u || f32(span)!=u.ticks { return now; }
+        let delta = (vec3f(back.xyz&vec3u(32767u))-16384.)*0.000002;
         // Orthographic cameras are affine. Add the vector transformed by
         // the previous camera, including its effect on expected depth.
         // Fluid stores mean displacement per tick, strands the whole span.

@@ -1,6 +1,27 @@
 #!/usr/bin/env bash
-# Optional Cargo runner for NixOS hosts whose graphics driver needs a newer
-# glibc than the development shell. Keep the shell's Vulkan and Wayland libs.
+# NixOS Vulkan drivers are loaded into the application's process. Use the
+# system loader and its matching libc together, keeping the shell's other libs.
 set -euo pipefail
-loader=$(patchelf --print-interpreter /run/current-system/sw/bin/ls)
+host=/run/current-system/sw/bin/ls
+
+if [[ ${1:-} == --auto ]]; then
+  shift
+  # Outside NixOS, or for a non-Nix executable, launch it unchanged.
+  if [[ ! -x $host ]] || ! command -v patchelf >/dev/null ||
+     ! built=$(patchelf --print-interpreter "$1" 2>/dev/null) ||
+     ! loader=$(patchelf --print-interpreter "$host" 2>/dev/null); then
+    exec "$@"
+  fi
+  version='^/nix/store/[^/]+-glibc-([0-9]+)\.([0-9]+)'
+  [[ $built =~ $version ]] || exec "$@"
+  major=${BASH_REMATCH[1]}
+  minor=${BASH_REMATCH[2]}
+  [[ $loader =~ $version ]] || exec "$@"
+  if (( BASH_REMATCH[1] < major || (BASH_REMATCH[1] == major && BASH_REMATCH[2] <= minor) )); then
+    exec "$@"
+  fi
+else
+  # Keep direct invocation available for an explicit host-loader override.
+  loader=$(patchelf --print-interpreter "$host")
+fi
 exec "$loader" --library-path "${loader%/*}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$@"

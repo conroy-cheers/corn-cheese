@@ -3,18 +3,18 @@
 struct Flow { delta: vec3f, ticks: u32 }
 struct Trail { previous: vec4f, current: vec4f }
 fn follow(trail:Trail, x:vec3f)->Trail {
-    let stamp = motor.stats.y+1.;
+    let stamp = frameIndex()+1.;
     let prev = select(trail.current,trail.previous,trail.current.w==stamp);
     return Trail(prev,vec4f(x,stamp));
 }
 
 fn interval(trail:Trail)->u32 {
-    let ticks = (trail.current.w-trail.previous.w)/f32(u.counts.z);
-    return select(0u,u32(ticks),trail.previous.w>0. && (ticks==1. || ticks==2.));
+    let ticks = (trail.current.w-trail.previous.w);
+    return select(0u,u32(ticks),trail.previous.w>0. && (ticks>=1. && ticks<=MAX_TICKS && ticks==floor(ticks)));
 }
 
 fn movement(trail:Trail, ticks:u32)->Flow {
-    // Mean displacement per tick extends the range on two-tick frames.
+    // Mean displacement per tick extends the range on multi-tick frames.
     let delta = (trail.previous.xyz-trail.current.xyz)/max(1.,f32(ticks));
     return Flow(delta,select(0u,ticks,length(delta)<0.032));
 }
@@ -24,7 +24,7 @@ fn movement(trail:Trail, ticks:u32)->Flow {
 // attachment spanning the same two renders as the parcel history.
 fn attachmentFlow(trail:Trail, age:f32)->Flow {
     let ticks = interval(trail);
-    let matched = ticks==mesh.flowTicks && age>f32(ticks)/60.+0.0001;
+    let matched = ticks==mesh.flowTicks && age>f32(ticks)*tickSeconds()+0.0001;
     return movement(trail,select(0u,ticks,matched));
 }
 
@@ -32,9 +32,18 @@ fn attachmentFlow(trail:Trail, age:f32)->Flow {
 // exactly the density footprint of each parcel, including the steel clip.
 // The extra weight channel excludes unmatched samples.
 // 500 units/mm and 64 units/mm² fit the 16-bit density budget in 32 bits.
-fn deposit(i:u32, v:u32, color:f32, flow:Flow) {
+fn deposit(p:vec3i, v:u32, color:f32, flow:Flow, parcel:u32) {
     if v==0u { return; }
+    let i = allocate(p);
+    if i==EMPTY { return; }
     atomicAdd(&field[i],v+65536u*u32(f32(v)*color));
+    // The projected pool gets flow from its frontmost parcel. Keep a
+    // halo for the mesh's inward interpolation and material bindings.
+    if u.disabled.z!=0u && meshEdge(worldAt(vec3f(p)))< -3.*dx { return; }
+    if REFIT {
+        // Include the flared thread feet and spoon lip. Break ties by ID.
+        atomicMax(&field[i+9u*VOXELS],(v<<16u)|(parcel+1u));
+    }
     if flow.ticks==0u { return; }
     let j = 4u*VOXELS+5u*i;
     let mm = flow.delta*1000.;

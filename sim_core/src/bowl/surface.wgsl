@@ -3,8 +3,18 @@ struct Point { p:vec4f, n:vec4f }
 @group(0) @binding(2) var<storage, read_write> field: array<atomic<u32>>;
 struct BowlVertex { shading:array<f32,11>, xy:u32, zTag:u32 }
 @group(0) @binding(6) var<storage, read_write> vertices: array<BowlVertex>;
-@group(0) @binding(7) var<storage, read_write> args: array<atomic<u32>>;
-const VOXELS = 112u*112u*112u;
+struct Draw {
+    // 0..3 indirect draw, 4 overflow, 5 deformable vertex count,
+    // 6 last tick, 7 elapsed ticks, 8 diagnostic point vertex count,
+    // 9 active filaments, 10 web candidates.
+    args: array<atomic<u32>, 64>,
+    records: array<vec4u>,
+}
+@group(0) @binding(7) var<storage, read_write> draw: Draw;
+const PLANE = WIDTH*WIDTH;
+const DENSE = PLANE*WIDTH;
+const EMPTY = DENSE+SPILL_SLOTS;
+const VOXELS = EMPTY+1u;
 // Ring centers stay in full precision. The two ellipse vectors, in mm,
 // fit in three pairs of half floats. Store material position and fork too.
 struct RingRecord { center:vec3f, t:f32, axes:vec3u, fork:f32 }
@@ -17,6 +27,7 @@ struct PullRoot {
     path: array<vec4f, (ROOT_STEPS+1u)>,
     history: array<Snapshot,2>,
     head: u32,
+    queue: array<u32,3>, // reuse the alignment gap before the histories
     parcel: Trail,
     foot: Trail,
     lip: Trail,
@@ -27,7 +38,7 @@ struct MeshScratch {
     roots: array<PullRoot>,
 }
 @group(0) @binding(8) var<storage, read_write> mesh: MeshScratch;
-const origin = vec3f(-0.112, -0.112, -0.018);
+const origin = vec3f(vec2f(-0.001*f32(WIDTH)), -0.018);
 const dx = 0.002;
 
 // Keep the bed fixed. Above the rim, let the sampling lattice translate
@@ -53,7 +64,16 @@ fn worldAt(g:vec3f)->vec3f {
 // orientation. Its length after emit() carries the same occlusion everywhere.
 const cheese = vec4f(1., 0., 0., 0.24);
 const metal = vec4f(0.46, 0.55, 0.62, 0.16);
-const ceramic = vec4f(0.032, 0.124, 0.142, 0.27);
+
+// The refit buffer begins with one displacement and one reference
+// position per parcel, followed by knots and then per-vertex bindings.
+fn knotBase(owner:u32)->u32 {
+    return 2u*u.counts.y+14u*owner;
+}
+
+fn record(i:u32)->u32 {
+    return u.counts.y*16u+i;
+}
 
 fn put(index: u32, x: vec3f, n: vec3f, c: vec4f, h: f32) {
     vertices[index] = BowlVertex(array<f32,11>(
@@ -69,10 +89,10 @@ fn emit(i: u32, p: Point, c: vec4f, h: f32) {
 }
 
 fn reserveQuad()->u32 {
-    let i = atomicAdd(&args[0], 6u);
+    let i = atomicAdd(&draw.args[0], 6u);
     if i>=arrayLength(&vertices) {
-        atomicSub(&args[0], 6u);
-        atomicStore(&args[4], 1u);
+        atomicSub(&draw.args[0], 6u);
+        atomicStore(&draw.args[4], 1u);
     }
     return i;
 }
@@ -100,12 +120,14 @@ fn coloredQuad(a: Point, b: Point, c: Point, d: Point, ca: vec4f, cb: vec4f, cc:
     return vec2u(i,f);
 }
 
-// Backward displacement in two-micron units. Set the high bit for a
-// two-tick interval. Zero X rejects the match while retaining the owner.
+// Backward displacement in two-micron units. The three unused high bits
+// encode a one-to-eight tick interval. Zero X rejects the match while retaining the owner.
 fn packMotion(delta:vec3f, tag:u32, ticks:u32)->vec2u {
     let v = vec3u(clamp(round(delta*500000.)+vec3f(16384.),vec3f(1.),vec3f(32767.)));
-    let steps = select(0u,32768u,ticks==2u);
-    return vec2u(select(0u,v.x|steps|(v.y<<16u),ticks!=0u),v.z|(tag<<16u));
+    let span = max(1u,ticks)-1u;
+    let bits = vec3u(span&1u,(span>>1u)&1u,span>>2u)*32768u;
+    let packed = v|bits;
+    return vec2u(select(0u,packed.x|(packed.y<<16u),ticks!=0u),packed.z|(tag<<16u));
 }
 fn writeMotion(i:u32, motion:vec2u) {
     vertices[i].xy = motion.x;
@@ -123,12 +145,68 @@ fn quadMotion(span:vec2u, a:vec2u, b:vec2u, c:vec2u, d:vec2u) {
     writeMotion(i+5u-flip,a);
 }
 
-fn linear(c: vec3i)->u32 {
-    return u32(c.x+112*(c.y+112*c.z));
+// Outside the dense grid only occupied samples and their incident cells
+// need storage. Both regions share one integer lattice, including faces,
+// normals and flow across the seam. The field clear also frees these keys.
+fn dense(c:vec3i)->bool {
+    return all(vec3u(c)<vec3u(WIDTH));
+}
+fn denseIndex(c:vec3i)->u32 {
+    return u32(c.x+i32(WIDTH)*(c.y+i32(WIDTH)*c.z));
 }
 
+// 11/11/10 signed bits at 2 mm cover the entire 2 m table. Bias away
+// from 0 (empty) and 1 (reserved), both well outside the table.
+// Double hashing uses an odd
+// stride so every slot is reachable in the power-of-two table.
+const BIAS = vec3i(1024,1024,512);
+fn spillKey(c:vec3i)->u32 {
+    let p = vec3u(c+BIAS);
+    if any(p>=vec3u(2048u,2048u,1024u)) { return 0u; }
+    return p.x|(p.y<<11u)|(p.z<<22u);
+}
+fn spillSlot(key:u32, create:bool)->u32 {
+    if key<=1u { return EMPTY; }
+    let start = arrayLength(&field)-SPILL_SLOTS;
+    let h = key*2654435769u;
+    var slot = (h>>16u)&(SPILL_SLOTS-1u);
+    for (var n=0u;n<64u;n++) {
+        let j = start+slot;
+        var found = atomicLoad(&field[j]);
+        if found==0u && create {
+            // Avoid WebKit's invalid Metal compare-exchange result type.
+            // Only the lane advancing 0 -> 1 can publish a key. A racing
+            // max(1) leaves any published key intact.
+            if atomicMax(&field[j],1u)==0u {
+                atomicStore(&field[j],key);
+            }
+            found = atomicLoad(&field[j]);
+        }
+        // Retry the same slot until published, within the probe budget.
+        // Skipping it could allocate the same coordinate twice.
+        if found==1u { continue; }
+        if found==key { return DENSE+slot; }
+        if found==0u { break; }
+        slot = (slot+(h|1u))&(SPILL_SLOTS-1u);
+    }
+    return EMPTY;
+}
+fn linear(c:vec3i)->u32 {
+    if dense(c) { return denseIndex(c); }
+    return spillSlot(spillKey(c),false);
+}
+fn allocate(c:vec3i)->u32 {
+    if dense(c) { return denseIndex(c); }
+    let i = spillSlot(spillKey(c),true);
+    if i==EMPTY { atomicStore(&draw.args[4],1u); }
+    return i;
+}
 fn coord(i: u32)->vec3i {
-    return vec3i(vec3u(i%112u, (i/112u)%112u, i/12544u));
+    if i>=DENSE {
+        let key = atomicLoad(&field[arrayLength(&field)-SPILL_SLOTS+i-DENSE]);
+        return vec3i(vec3u(key&2047u,(key>>11u)&2047u,key>>22u))-BIAS;
+    }
+    return vec3i(vec3u(i%WIDTH, (i/WIDTH)%WIDTH, i/PLANE));
 }
 // Sample corn, bulk cheese and pulled fibers outside the surface.
 // The proxy channel also marks regions where the liquid can climb the corn.
@@ -139,14 +217,11 @@ fn showCoating()->bool {
 }
 
 fn occlusion(x: vec3f, n: vec3f)->f32 {
-    if u.display.x!=0u || u.display.y!=0u {
+    if !enabled(FX_Occlusion) || u.display.x!=0u || u.display.y!=0u {
         return 1.;
     }
     let p = gridAt(x+0.0019*n);
     let base = vec3i(floor(p));
-    if any(base<vec3i(0)) || any(base>=vec3i(111)) {
-        return 1.;
-    }
     var amount = 0.;
     for (var j = 0u;j<8u;j++) {
         let offset = vec3i(i32(j&1u), i32((j>>1u)&1u), i32(j>>2u));
@@ -204,6 +279,12 @@ fn pigmentOf(i: u32)->f32 {
     return smoothstep(0.51, 0.86, layer)*smoothstep(0.68, 0.86, seed);
 }
 
+// Preserve the diagnostic split at the old dense reconstruction bounds.
+fn looseDrop(g:vec3f)->bool {
+    let original = g + vec3f(vec2f(f32(112u-WIDTH)*0.5),0.);
+    return any(original<vec3f(3.)) || any(original>vec3f(108.));
+}
+
 @compute @workgroup_size(64)
 fn splat(@builtin(global_invocation_id) id: vec3u) {
     let i = id.x;
@@ -219,9 +300,10 @@ fn splat(@builtin(global_invocation_id) id: vec3u) {
                 for (var a = -2;a<=2;a++) {
                     let p = base+vec3i(a, y, z);
                     let q = (worldAt(vec3f(p))-f.x.xyz)/dx;
-                    if all(p>=vec3i(0)) && all(p<vec3i(112)) {
-                        let occupancy = 1.-smoothstep(0.9, 2.65, length(q));
-                        atomicMax(&field[VOXELS+linear(p)], u32(480.*occupancy));
+                    let occupancy = 1.-smoothstep(0.9, 2.65, length(q));
+                    if occupancy>0. {
+                        let cell = allocate(p);
+                        if cell!=EMPTY { atomicMax(&field[VOXELS+cell], u32(480.*occupancy)); }
                     }
                 }
             }
@@ -233,12 +315,15 @@ fn splat(@builtin(global_invocation_id) id: vec3u) {
     mesh.roots[i].axis = vec4f(0.);
     let trail = follow(mesh.roots[i].parcel,f.x.xyz);
     mesh.roots[i].parcel = trail;
+    if REFIT {
+        draw.records[u.counts.y+i] = bitcast<vec4u>(f.x);
+    }
     let ticks = interval(trail);
     if i==0u { mesh.flowTicks = ticks; }
     let flow = movement(trail,ticks);
-    // Parcels beyond the dense grid remain visible on the table. The same
-    // geometry provides a diagnostic view without surface interpolation.
-    if u.display.y!=0u || any(x<vec3f(3.)) || any(x>vec3f(108.)) {
+    // Only particle diagnostics draw individual octahedra.
+    if u.display.y!=0u {
+        if !enabled(FX_Fluid) { return; }
         let r = f.x.w;
         for (var j = 0u;j<4u;j++) {
             let angle = f32(j)*PI/2.;
@@ -251,10 +336,23 @@ fn splat(@builtin(global_invocation_id) id: vec3u) {
                                    color,color,color,color,r*2.);
             let motion = packMotion(flow.delta,0xffffu,flow.ticks);
             quadMotion(face,motion,motion,motion,motion);
+            if REFIT && face.x<arrayLength(&vertices) {
+                for(var z0=0u;z0<6u;z0++) { draw.records[record(face.x+z0)].w = i+1u; }
+            }
         }
         return;
     }
+    if !enabled(FX_LooseDrops) && looseDrop(x) { return; }
+    // Approximate the voxel average instead of point-sampling a moving
+    // parcel. Poly6 has variance R²/11 per axis, a unit box adds 1/12.
+    // Limit the widening so a centered drop survives the 0.72 core filter
+    // and the extra support stays inside the existing five-sample stencil.
     let radius = u.settings.y*1.53/dx;
+    let r2 = radius*radius;
+    let spread = min(11./12., min(0.20*r2, max(0., 2.5*2.5-r2)));
+    let invRadius2 = 1./(r2+spread);
+    let scale = radius*sqrt(invRadius2);
+    let peak = 422.*scale*scale*scale;
     let plane = spoonPlane(f.x.xyz);
     let color = pigmentOf(i);
     for (var z = -2;z<=2;z++) {
@@ -262,10 +360,10 @@ fn splat(@builtin(global_invocation_id) id: vec3u) {
             for (var a = -2;a<=2;a++) {
                 let p = base+vec3i(a, y, z);
                 let r = (worldAt(vec3f(p))-f.x.xyz)/dx;
-                let w = 1.-dot(r, r)/(radius*radius);
-                if w>0. && all(p>=vec3i(2)) && all(p<vec3i(110)) {
-                    let v = u32(422.*w*w*w*retained(plane, r*dx)*select(f.old.w, 1., f.old.w==0.));
-                    deposit(linear(p),v,color,flow);
+                let w = 1.-dot(r, r)*invRadius2;
+                if w>0. {
+                    let v = u32(peak*w*w*w*retained(plane, r*dx)*select(f.old.w, 1., f.old.w==0.));
+                    deposit(p,v,color,flow,i);
                 }
             }
         }
@@ -297,9 +395,9 @@ fn flare(x: vec3f, knot: vec3f, parcel:u32, age:f32) {
                 // the support short even as the far knot moves away.
                 let u0 = dot(d, axis);
                 let w = max(0., 1.-(dot(d, d)-0.43*extension*u0*u0)/1.55);
-                if w>0. && all(p>=vec3i(2)) && all(p<vec3i(110)) {
+                if w>0. {
                     let v = u32((173.+93.*extension)*w*w*retained(plane, worldAt(vec3f(p))-x));
-                    deposit(linear(p),v,color,flow);
+                    deposit(p,v,color,flow,parcel);
                 }
             }
         }
@@ -316,16 +414,16 @@ fn shadeSpan(a: vec3f, b: vec3f, radius: f32) {
     for (var j = 0u;j<steps;j++) {
         let x = mix(a, b, (f32(j)+0.5)/f32(steps));
         let base = vec3i(round(gridAt(x)));
-        if any(base<vec3i(1)) || any(base>vec3i(110)) {
-            continue;
-        }
         for (var z = -1;z<=1;z++) {
             for (var y = -1;y<=1;y++) {
                 for (var i = -1;i<=1;i++) {
                     let p = base+vec3i(i, y, z);
                     let d = (x-worldAt(vec3f(p)))/dx;
                     let w = max(0., 1.-dot(d, d)/2.25);
-                    atomicAdd(&field[linear(p)+3u*VOXELS], u32(weight*w*w));
+                    if w>0. {
+                        let cell = allocate(p);
+                        if cell!=EMPTY { atomicAdd(&field[cell+3u*VOXELS], u32(weight*w*w)); }
+                    }
                 }
             }
         }
@@ -404,6 +502,18 @@ fn pullNode(k: u32, index: u32, a: vec3f, b: vec3f, guide: Draping)->vec3f {
     return mix(chord+bow, knot, 0.35*smoothstep(0.14, 1., t));
 }
 
+// The spoon guide can change the path after the solve. Check what we
+// actually draw, including the frame before history() returns the mass.
+fn blockedPull(k:u32, a:vec3f, b:vec3f, guide:Draping, broken:bool)->bool {
+    var p = a;
+    for (var j=0u; j<6u; j++) {
+        let q = pullNode(k,j+1u,a,b,guide);
+        if !(broken && j==2u) && crossesSkillet(p,q,0.) { return true; }
+        p = q;
+    }
+    return false;
+}
+
 fn attachmentLoad(link: Link)->f32 {
     let contact = smoothstep(0.90, 1.21, link.birth/u.settings.y);
     return (0.14+0.86*contact)*(1.-smoothstep(0.46, 1., link.damage));
@@ -428,9 +538,6 @@ fn mantle(guide: Draping, load: f32, parcel: u32, support: f32, age:f32) {
         for (var y = -4;y<=4;y++) {
             for (var x = -4;x<=4;x++) {
                 let p = base+vec3i(x, y, z);
-                if any(p<vec3i(2)) || any(p>vec3i(109)) {
-                    continue;
-                }
                 let delta = worldAt(vec3f(p))-center;
                 let r = dot(delta, guide.outward);
                 let z0 = dot(delta, guide.up);
@@ -442,7 +549,7 @@ fn mantle(guide: Draping, load: f32, parcel: u32, support: f32, age:f32) {
                 let w = max(0., 1.-dot(d, d));
                 let v = u32(520.*contact*w*w);
                 if v>0u {
-                    deposit(linear(p),v,color,flow);
+                    deposit(p,v,color,flow,parcel);
                 }
             }
         }
@@ -451,6 +558,10 @@ fn mantle(guide: Draping, load: f32, parcel: u32, support: f32, age:f32) {
 
 @compute @workgroup_size(64)
 fn roots(@builtin(global_invocation_id) id: vec3u) {
+    if REFIT && id.x==0u {
+        // Only diagnostic points have emitted geometry in splat().
+        atomicStore(&draw.args[8],atomicLoad(&draw.args[0]));
+    }
     let k = id.x/6u;
     let span = id.x%6u;
     if k>=u.counts.y*3u || u.display.y!=0u {
@@ -465,20 +576,47 @@ fn roots(@builtin(global_invocation_id) id: vec3u) {
     let guide = drape(a.x.xyz, b.x.xyz, link.activeTime>0.);
     let p = pullNode(k, span, a.x.xyz, b.x.xyz, guide);
     let q = pullNode(k, span+1u, a.x.xyz, b.x.xyz, guide);
-    if guide.guided && span==select(0u, 5u, guide.reverse) {
+    if crossesSkillet(p,q,0.) { return; }
+    if enabled(FX_SpoonMantle) && guide.guided && span==select(0u, 5u, guide.reverse) {
         let support = smoothstep(0.006, 0.018, distance(a.x.xyz, b.x.xyz));
         mantle(guide, attachmentLoad(link), select(k/3u, link.j-1u, guide.reverse), support, link.activeTime);
     }
-    if span==0u {
+    if enabled(FX_RootFlares) && span==0u {
         flare(p, q, k/3u, link.activeTime);
     }
-    if span==5u {
+    if enabled(FX_RootFlares) && span==5u {
         flare(q, p, link.j-1u, link.activeTime);
     }
     if !(link.activeTime<0. && span==2u) {
         shadeSpan(p, q, strandRadius(distance(a.x.xyz, b.x.xyz)));
     }
 }
+
+// Signed distance to the top and sides of the projected pool. Keep
+// the handoff in world space so orbiting cannot change the silhouette.
+fn poolEdge(p: vec3f)->f32 {
+    // Keep low spills on the mesh even where the wall curves inward.
+    let rho = length(p.xy);
+    var side = rho-0.072;
+    if rho>0.053 && p.z<0.017 {
+        side = length(vec2f(rho-0.053,p.z-0.017))-0.019;
+    }
+    return max(p.z-poolHeight()-0.0045,side);
+}
+
+// A top-down sheet has no sides where the spoon splits the pool into
+// overlapping layers. Keep the density contour as a backing surface within
+// one dish radius plus a few cells of wake. Leave the sheet and its shadow
+// intact so there is no moving cut at the boundary of this patch.
+fn meshEdge(p:vec3f)->f32 {
+    return max(poolEdge(p),size.y+4.*dx-distance(p,motor.pose.xyz));
+}
+
+// Low 17 bits hold filtered density (16 bits plus at most 309 from
+// contact and lift). The upper byte holds the eight corner signs.
+const DENSITY_MASK = 0x1ffffu;
+const MESH_FACE = 1u<<22u;
+const NEEDS_VERTEX = 1u<<23u;
 
 fn densityAt(i: u32)->f32 {
     return f32(atomicLoad(&field[i])&65535u);
@@ -493,27 +631,66 @@ fn filterSurface(@builtin(global_invocation_id) id: vec3u) {
     if raw==0. {
         return;
     }
+    let pos = coord(i);
+    let interior = all(vec3u(pos-vec3i(1))<vec3u(WIDTH-2u));
     var total = 0.;
     for (var z = -1;z<=1;z++) {
         for (var y = -1;y<=1;y++) {
-            let b = u32(i32(i)+y*112+z*12544);
             let w = f32((2-abs(y))*(2-abs(z)));
-            total+=w*(densityAt(b-1u)+2.*densityAt(b)+densityAt(b+1u));
+            if interior {
+                let b = u32(i32(i)+y*i32(WIDTH)+z*i32(PLANE));
+                total+=w*(densityAt(b-1u)+2.*densityAt(b)+densityAt(b+1u));
+            } else {
+                for (var x=-1;x<=1;x++) {
+                    total+=w*f32(2-abs(x))*densityAt(linear(pos+vec3i(x,y,z)));
+                }
+            }
         }
     }
-    let filtered = max(raw*0.72, mix(raw, total/64., 0.69));
+    let filtered = select(raw, max(raw*0.72, mix(raw, total/64., 0.69)), enabled(FX_DensityFilter));
     let occupied = f32(atomicLoad(&field[i+VOXELS]))/480.;
     let contact = smoothstep(0., 0.61, occupied)*smoothstep(0., 95., filtered);
-    let rise = select(0., contact*min(161., 102.*u.material.y), showCoating());
+    let rise = select(0., contact*min(161., 102.*u.material.y), showCoating() && enabled(FX_Meniscus));
     // A strand can raise an existing contour into a meniscus. Leave the
     // interior of gaps and the free span to the sub-grid mesh.
     let pulls = f32(atomicLoad(&field[i+3u*VOXELS]));
     let lift = 148.*smoothstep(0., 115., filtered)*smoothstep(10., 228., pulls);
-    atomicStore(&field[i+2u*VOXELS], u32(filtered+rise+lift));
+    // Flag the solid side of each potential crossing. All eight cells
+    // sharing that corner need vertices, plus a one-cell band for relaxation.
+    // Piggyback on the sign writes to skip the rest of the pool in cells().
+    let level = u32(filtered+rise+select(0., lift, enabled(FX_StrandLift)));
+    let solid = level>u32(ISOVALUE);
+    var edge = 0.;
+    if solid && u.disabled.z!=0u { edge = meshEdge(worldAt(vec3f(pos))); }
+    atomicOr(&field[i+2u*VOXELS], level|select(0u, MESH_FACE, solid && edge>=0.));
+    if solid {
+        let vertex = select(0u, NEEDS_VERTEX, edge>= -dx);
+        for (var j = 0u;j<8u;j++) {
+            var cell = i-((j&1u)+(j&2u)*(WIDTH/2u)+(j&4u)*(PLANE/4u));
+            if !interior { cell = allocate(pos-cornerOf(j)); }
+            if cell!=EMPTY { atomicOr(&field[cell+2u*VOXELS],vertex|(1u<<(24u+j))); }
+        }
+    }
+}
+
+fn cornerOf(j:u32)->vec3i {
+    return vec3i(vec3u(j&1u,(j>>1u)&1u,j>>2u));
+}
+fn axisOf(j:u32)->vec3i {
+    return vec3i(vec3u(j)==vec3u(0u,1u,2u));
 }
 
 fn iso(i: u32)->f32 {
-    return f32(atomicLoad(&field[i+2u*VOXELS]))-ISOVALUE;
+    return f32(atomicLoad(&field[i+2u*VOXELS])&DENSITY_MASK)-ISOVALUE;
+}
+
+// Besides the visible mesh, strand attachments in the projected pool
+// need local tangents. Writers and readers must agree on these cells.
+fn hasVertex(i: u32)->bool {
+    let cell = atomicLoad(&field[i+2u*VOXELS]);
+    let mask = cell>>24u;
+    return mask!=0u && mask!=255u &&
+        ((cell&NEEDS_VERTEX)!=0u || atomicLoad(&field[i+3u*VOXELS])!=0u);
 }
 // Estimate the continuous inward chord. Stop at air or a kernel, even
 // when there is more cheese on the far side of the gap.
@@ -523,9 +700,6 @@ fn opticalDepth(p: vec3f, n: vec3f)->f32 {
     for (var k = 0u;k<5u;k++) {
         let x = gridAt(p-n*dx*(0.55+f32(k)));
         let base = vec3i(floor(x));
-        if any(base<vec3i(0)) || any(base>=vec3i(111)) {
-            break;
-        }
         var amount = 0.;
         for (var j = 0u;j<8u;j++) {
             let off = vec3i(i32(j&1u), i32((j>>1u)&1u), i32(j>>2u));
@@ -543,21 +717,14 @@ fn opticalDepth(p: vec3f, n: vec3f)->f32 {
 @compute @workgroup_size(64)
 fn cells(@builtin(global_invocation_id) id: vec3u) {
     let i = id.x;
+    if !hasVertex(i) {
+        return;
+    }
     let c = coord(i);
-    if any(c>=vec3i(111)) {
-        return;
-    }
+    let interior = all(vec3u(c-vec3i(1))<vec3u(WIDTH-3u));
     var a: array<f32, 8>;
-    var mask = 0u;
     for (var j = 0u;j<8u;j++) {
-        a[j] = iso(i+(j&1u)+(j&2u)*56u+(j&4u)*3136u);
-        if a[j]>0. {
-            mask|=1u<<j;
-        }
-    }
-    if mask==0u||mask==255u {
-        mesh.cells[i].p.w = 0.;
-        return;
+        a[j] = iso(linear(c+cornerOf(j)));
     }
     var q = vec3f(0.);
     var count = 0.;
@@ -573,21 +740,38 @@ fn cells(@builtin(global_invocation_id) id: vec3u) {
             }
         }
     }
-    let n = vec3f(a[0]-a[1]+a[2]-a[3]+a[4]-a[5]+a[6]-a[7],
-    a[0]+a[1]-a[2]-a[3]+a[4]+a[5]-a[6]-a[7],
-    a[0]+a[1]+a[2]+a[3]-a[4]-a[5]-a[6]-a[7]);
-    // Blend the cell gradient with central differences at its corners.
-    // This only affects shading, so narrow gaps retain their geometry.
-    var grad = vec3f(0.);
+    // Sample the gradient at the crossing centroid. Using the cell center
+    // makes the light jump as the surface passes from one cell to the next.
+    // Optional smoothing gives each of the eight corners some extra weight.
+    let uvw = q/count;
+    let smoothing = select(0., 0.25, enabled(FX_SmoothNormals));
+    var gradient = vec3f(0.);
     for (var j = 0u;j<8u;j++) {
-        let b = i+(j&1u)+(j&2u)*56u+(j&4u)*3136u;
-        grad+=vec3f(iso(b-1u)-iso(b+1u), iso(b-112u)-iso(b+112u), iso(b-12544u)-iso(b+12544u));
+        let b = i+(j&1u)+(j&2u)*(WIDTH/2u)+(j&4u)*(PLANE/4u);
+        let corner = vec3f(vec3u(j&1u, (j>>1u)&1u, j>>2u));
+        let w = 1.-abs(uvw-corner);
+        var slope:vec3f;
+        if interior {
+            slope = vec3f(iso(b-1u)-iso(b+1u), iso(b-WIDTH)-iso(b+WIDTH), iso(b-PLANE)-iso(b+PLANE));
+        } else {
+            let at = c+cornerOf(j);
+            for (var k=0u;k<3u;k++) {
+                slope[k] = iso(linear(at-axisOf(k)))-iso(linear(at+axisOf(k)));
+            }
+        }
+        gradient+=mix(w.x*w.y*w.z, 0.125, smoothing)*slope;
     }
-    let surface = vec3f(c)+q/count;
+    // At a density saddle the wider differences can cancel. Fall back to
+    // the slopes across the cell itself before normalizing.
+    if dot(gradient,gradient)<1e-6 {
+        gradient = vec3f(a[0]-a[1]+a[2]-a[3]+a[4]-a[5]+a[6]-a[7],
+                         a[0]+a[1]-a[2]-a[3]+a[4]+a[5]-a[6]-a[7],
+                         a[0]+a[1]+a[2]+a[3]-a[4]-a[5]-a[6]-a[7]);
+    }
+    let surface = vec3f(c)+uvw;
     // Transform the gradient by the inverse transpose in the transition
     // band. The bed and the upper lattice are pure translations.
     let pos = worldAt(surface);
-    var gradient = 0.20*n+0.25*grad;
     let shift = gridShift();
     if pos.z>bed && pos.z<bed+gap+shift.z {
         gradient.z-=dot(gradient,shift)/(gap+shift.z);
@@ -599,18 +783,21 @@ fn cells(@builtin(global_invocation_id) id: vec3u) {
 }
 // Relax along like-facing neighbors only. Keep the two sides of a thin
 // sheet separate. Inactive cells have zero occlusion in the net buffer.
-fn relaxed(i: u32)->Point {
+fn relaxed(c: vec3i)->Point {
+    let i = linear(c);
     let center = mesh.cells[i];
+    if !enabled(FX_Relaxation) { return center; }
     var x = vec3f(0.);
     var n = vec3f(0.);
     var values = vec2f(0.);
     var total = 0.;
     for (var j = 0u;j<6u;j++) {
-        let stride = select(select(12544u, 112u, j<4u), 1u, j<2u);
-        let other = mesh.cells[select(i-stride, i+stride, (j&1u)==1u)];
-        if other.p.w==0. {
+        let axis = axisOf(j/2u);
+        let neighbor = linear(select(c-axis,c+axis,(j&1u)==1u));
+        if !hasVertex(neighbor) {
             continue;
         }
+        let other = mesh.cells[neighbor];
         // When an adjacent patch shrinks to a corner, taper its pull
         // before it drops out of the surface net on the next tick.
         let local = gridAt(other.p.xyz);
@@ -632,7 +819,7 @@ fn relaxed(i: u32)->Point {
 struct SurfaceSample { color:vec4f, motion:vec2u }
 fn sampleSurface(p:Point, withFlow:bool)->SurfaceSample {
     let x = gridAt(p.p.xyz-0.45*dx*p.n.xyz);
-    let base = clamp(vec3i(floor(x)), vec3i(0), vec3i(110));
+    let base = vec3i(floor(x));
     var sum = vec2f(0.);
     var m:Moments;
     for (var j = 0u;j<8u;j++) {
@@ -662,17 +849,18 @@ fn sampleSurface(p:Point, withFlow:bool)->SurfaceSample {
 @compute @workgroup_size(64)
 fn faces(@builtin(global_invocation_id) id: vec3u) {
     let i = id.x;
-    let a = iso(i);
-    if a<=0. {
+    if (atomicLoad(&field[i+2u*VOXELS])&MESH_FACE)==0u {
         return;
     }
+    let at = coord(i);
+    if !enabled(FX_Fluid) && !looseDrop(vec3f(at)) { return; }
     for (var j = 0u;j<3u;j++) {
-        let axis = select(select(12544u, 112u, j==1u), 1u, j==0u);
-        let b = select(1u, 112u, j==0u);
-        let c = select(12544u, 112u, j==2u);
+        let axis = axisOf(j);
+        let b = axisOf(select(0u,1u,j==0u));
+        let c = axisOf(select(2u,1u,j==2u));
         for (var k = 0u;k<2u;k++) {
-            if iso(select(i-axis, i+axis, k==1u))<=0. {
-                let p = select(i-axis, i, k==1u);
+            if iso(linear(select(at-axis, at+axis, k==1u)))<=0. {
+                let p = select(at-axis, at, k==1u);
                 let q0 = relaxed(p);
                 let q1 = relaxed(p-b);
                 let q2 = relaxed(p-b-c);
@@ -688,40 +876,12 @@ fn faces(@builtin(global_invocation_id) id: vec3u) {
     }
 }
 
-fn ring(t: f32, a: f32)->Point {
-    var r = 0.;
-    var z = 0.;
-    var n = vec2f(0., 1.);
-    if t>0. && t<=9. {
-        let b = (t-1.)*PI/16.;
-        r = 0.053+0.017*sin(b);
-        z = 0.017*(1.-cos(b));
-        n = vec2f(-sin(b), cos(b));
-    }
-    else if t>9. && t<=18. {
-        let b = (t-10.)*PI/8.;
-        r = 0.072-0.002*cos(b);
-        z = 0.033+0.002*sin(b);
-        n = vec2f(-cos(b), sin(b));
-    }
-    else if t>18. {
-        let b = (27.-t)*PI/16.;
-        r = 0.053+0.021*sin(b);
-        z = 0.017-0.021*cos(b);
-        n = vec2f(sin(b), -cos(b));
-    }
-    let d = vec2f(cos(a), sin(a));
-    return point(vec3f(r*d, z), vec3f(n.x*d, n.y));
-}
 
 // A strand touching a solid spreads locally into a meniscus. The spoon
 // also samples the pool. Corn already has persistent bulk coverage.
 fn contactFilm(x: vec3f, pool: bool)->f32 {
     let p = gridAt(x);
     let base = vec3i(floor(p));
-    if any(base<vec3i(0)) || any(base>=vec3i(111)) {
-        return 0.;
-    }
     var cover = 0.;
     for (var j = 0u;j<8u;j++) {
         let off = vec3i(i32(j&1u), i32((j>>1u)&1u), i32(j>>2u));
@@ -738,92 +898,63 @@ fn spoonWet(x: vec3f)->f32 {
     return contactFilm(x, true);
 }
 
-fn spoonPoint(r: f32, a: f32, s: f32)->Point {
-    let p = bowl(r, a);
-    let n = normalize(vec3f(-0.02*p.xy/(size*size), 1.));
-    let outward = s*basis(motor.pose.w, motor.angles.x)*n;
-    let x = tool(p+s*0.00065*n);
-    if s<0. && showCoating() {
+// The static indexed model uses local positions and normals. The fourth
+// normal component is the maximum wet-film displacement on each face.
+@group(0) @binding(10) var<storage, read_write> spoonModel: array<Point>;
+@group(0) @binding(13) var<storage, read_write> spoonExpiry: array<f32>;
+
+@compute @workgroup_size(64)
+fn poseSpoon(@builtin(global_invocation_id) id: vec3u) {
+    let i = id.x;
+    if i>=arrayLength(&spoonModel) { return; }
+    let local = spoonModel[i];
+    let frame = basis(motor.pose.w, motor.angles.x);
+    let outward = frame*local.n.xyz;
+    let x = motor.pose.xyz+frame*local.p.xyz;
+    let depth = local.n.w;
+    var p = point(x, outward);
+    if depth>0. {
         let center = x+0.00076*outward;
-        let depth = 0.00090*(1.-smoothstep(0.9, 1., r));
-        let film = depth*spoonWet(center);
-        if film>0. {
-            let u0 = kernelSide(outward, basis(motor.pose.w, motor.angles.x)[0]);
+        // Store a drying time per material vertex. Repeated draws of a
+        // paused tick are idempotent, and the smear moves with the steel.
+        let now = motor.stats.x;
+        let fresh = spoonWet(center);
+        let life = 8.;
+        let deposit = fresh*min(0.78,0.66*u.material.y);
+        let expiry = max(spoonExpiry[i], now+life*deposit);
+        spoonExpiry[i] = select(0.,expiry,u.material.y>0.);
+        let film = depth*max(fresh,(expiry-now)/life);
+        if film>0. && showCoating() && enabled(FX_SpoonFilm) {
+            let u0 = kernelSide(outward, frame[0]);
             let v = cross(outward, u0);
             let du = spoonWet(center+0.00085*u0)-spoonWet(center-0.00085*u0);
             let dv = spoonWet(center+0.00085*v)-spoonWet(center-0.00085*v);
             let normal = safe(outward-(u0*du+v*dv)*(depth/0.0030));
-            return Point(vec4f(x+film*outward, 1.), vec4f(normal, film));
+            p = Point(vec4f(x+film*outward, 1.), vec4f(normal, film));
         }
     }
-    return point(x, outward);
+    emit(i, p, metal, 0.);
+    // Tag zero leaves XY available for the wire corner ID, even as the spoon moves.
+    vertices[i].xy = u32(local.p.w);
 }
 
-fn spoonLip(a: f32, side: f32)->Point {
-    var rim = spoonPoint(1., a, side);
-    let radial = normalize(vec2f(cos(a), sin(a))/size);
-    let normal = basis(motor.pose.w, motor.angles.x)*vec3f(radial, 0.);
-    rim.n = vec4f(safe(normal+0.28*rim.n.xyz), 0.);
-    return rim;
-}
-// Rounded steel handle follows the same centerline as the collision capsule.
-// Build the cross section in the spoon frame so rolling the spoon never
-// changes which way the flattened grip faces.
-fn gripPoint(t: f32, angle: f32)->Point {
-    let axis = normalize(stem(1.)-stem(0.));
-    let side = vec3f(1., 0., 0.);
-    let up = cross(axis, side);
-    let along = clamp((t-4.)/12., 0., 1.);
-    let cap = (t-4.-12.*along)*PI/8.;
-    let radii = vec2f(0.0022+0.0015*along*along, 0.00145);
-    let radial = vec2f(cos(angle), sin(angle));
-    let offset = radii*radial*cos(cap);
-    let p = stem(along)+side*offset.x+up*offset.y+axis*(0.0024*sin(cap));
-    let gradient = radial/radii*cos(cap);
-    let n = normalize(side*gradient.x+up*gradient.y+axis*(sin(cap)/0.0024));
-    return point(tool(p), basis(motor.pose.w, motor.angles.x)*n);
-}
-
-@compute @workgroup_size(64)
-fn solids(@builtin(global_invocation_id) id: vec3u) {
-    let i = id.x;
-    if i==0u {
-        atomicStore(&args[1], 1u);
+// Append the table after the deformable mesh and set the indirect instance count.
+@compute @workgroup_size(1)
+fn finishDraw() {
+    atomicStore(&draw.args[1], 1u);
+    if enabled(FX_Table) {
         let n = vec3f(0., 0., 1.);
-        quad(point(vec3f(-1., -1., -0.0042), n), point(vec3f(1., -1., -0.0042), n), point(vec3f(1., 1., -0.0042), n), point(vec3f(-1., 1., -0.0042), n), vec4f(0.115, 0.083, 0.068, 0.9), 0.);
-    }
-    if i<16u*20u {
-        let t = f32(i/16u);
-        let a = f32(i%16u)*PI/8.;
-        let b = a+PI/8.;
-        quad(gripPoint(t, a), gripPoint(t, b), gripPoint(t+1., b), gripPoint(t+1., a), metal, 0.);
-    }
-    if i<128u*27u {
-        let t = f32(i/128u);
-        let a = f32(i%128u)*PI/64.;
-        let b = a+PI/64.;
-        quad(ring(t, a), ring(t+1., a), ring(t+1., b), ring(t, b), select(ceramic, vec4f(0.71, 0.65, 0.5, 0.35), t==14.), 0.);
-    }
-    if i<128u*24u {
-        let a = f32(i%128u)*PI/64.;
-        let b = a+PI/64.;
-        let r = f32(i/128u)/24.;
-        let s = r+1./24.;
-        for (var k = 0;k<2;k++) {
-            let side = f32(k*2-1);
-            quad(spoonPoint(r, a, side), spoonPoint(s, a, side), spoonPoint(s, b, side), spoonPoint(r, b, side), metal, 0.);
-        }
-        if i<128u {
-            quad(spoonLip(a, 1.), spoonLip(b, 1.), spoonLip(b, -1.), spoonLip(a, -1.), metal, 0.);
-        }
+        quad(point(vec3f(-1., -1., COUNTER_Z), n), point(vec3f(1., -1., COUNTER_Z), n), point(vec3f(1., 1., COUNTER_Z), n), point(vec3f(-1., 1., COUNTER_Z), n), vec4f(0.94, 0.955, 0.98, 0.9), 0.);
     }
 }
 @group(0) @binding(9) var<storage, read_write> coating: array<Film>;
 var<workgroup> coated: array<Point, FILM_SITES>;
 var<workgroup> pigment: array<vec4f, FILM_SITES>;
 
-fn cornVertex(index: u32, s: u32) {
+fn cornVertex(index: u32, s: u32, step: u32) {
     emit(index, coated[s], pigment[s], 0.);
+    // Color the drawn topology after applying the kernel LOD.
+    vertices[index].xy = 1u + ((sectorOf(s)/step)&1u) + 2u*((ringOf(s)/step)&1u);
 }
 // Each workgroup builds a closed skin. Only the mesh reference displaces
 // the surface. Hybrid carries glaze coverage to the screen-space shader.
@@ -845,10 +976,11 @@ fn kernels(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index)
         if hybrid {
             // Thin retained glaze travels with the corn. Fresh contacts
             // and the rounded boundary are resolved at the pixel scale.
-            film = wet*(0.54+0.19*skin.crease+0.055*skin.root);
+            film = select(0., wet*(0.54+0.19*skin.crease+0.055*skin.root), enabled(FX_RetainedFilm));
         } else if showCoating() {
-            let deposit = select(wet, coating[body].mesh[i], coating[body].meshValid>0.);
-            let draw = contactFilm(surface+0.00075*normal, false);
+            let retainedFilm = select(wet, coating[body].mesh[i], coating[body].meshValid>0.);
+            let deposit = select(0., retainedFilm, enabled(FX_RetainedFilm));
+            let draw = select(0., contactFilm(surface+0.00075*normal, false), enabled(FX_ContactFilm));
             film = 1.-(1.-deposit)*(1.-0.31*deposit)*(1.-0.89*draw);
         }
         let bodyFilm = smoothstep(0.24, 0.96, film);
@@ -857,7 +989,7 @@ fn kernels(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index)
         let shade = 1.-(0.17*skin.crease+0.10*skin.root)*(1.-film);
         let germ = 1.-smoothstep(0., 0.0007, abs(skin.offset.y+0.16*skin.offset.x));
         let tint = mix(base, vec3f(1., 0.81, 0.42), 0.62*skin.root+0.10*skin.crease*germ);
-        pigment[i] = vec4f(tint*shade, select(0.35, 0.38, hybrid));
+        pigment[i] = vec4f(select(vec3f(1.,0.50,0.015), tint*shade, enabled(FX_KernelPigment)), select(0.35, 0.38, hybrid));
         // Encode the unshaped optical path with a negative sign for a
         // backed film. Apply the nonlinear absorption after interpolation.
         coated[i] = Point(vec4f(p, occlusion(p, normal)), vec4f(normal, -film*(0.00073+skin.crease*0.00018)));
@@ -873,18 +1005,18 @@ fn kernels(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index)
         coated[i].n = vec4f(safe(mix(sample0.xyz, n, 0.34+0.6*smoothstep(0., 0.00035, -sample0.w))), sample0.w);
     }
     workgroupBarrier();
-    for (var i = lane;i<RINGS*SECTORS;i+=64u) {
-        let r = i/SECTORS;
-        let a = i%SECTORS;
-        let k = reserveQuad();
-        if k>=arrayLength(&vertices) {
-            continue;
+    let step = select(1u,2u,(MOBILE || u.timing.w==1000.) && enabled(FX_CoarseKernels));
+    // Shared, indexed sites. Keep the full grid above for coating and
+    // smooth normals even when only every second ring and sector is drawn.
+    let sectors = SECTORS/step;
+    let count = (RINGS/step-1u)*sectors+2u;
+    for (var i = lane;i<count;i+=64u) {
+        var source = 0u;
+        if i==count-1u {
+            source = FILM_SITES-1u;
+        } else if i>0u {
+            source = site((1u+(i-1u)/sectors)*step, ((i-1u)%sectors)*step);
         }
-        cornVertex(k, site(r, a));
-        cornVertex(k+1u, site(r+1u, a));
-        cornVertex(k+2u, site(r+1u, a+1u));
-        cornVertex(k+3u, site(r+1u, a+1u));
-        cornVertex(k+4u, site(r, a+1u));
-        cornVertex(k+5u, site(r, a));
+        cornVertex(body*count+i, source, step);
     }
 }

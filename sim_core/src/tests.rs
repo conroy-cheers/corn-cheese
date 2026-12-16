@@ -84,7 +84,7 @@ fn gpu_contact_rigidity_and_persistent_material_regression() {
         residual.contact_p95 < 0.08 && residual.contact_max < 0.30,
         "contact residual: {residual:?}"
     );
-    for body in particles[sim.cheese_count as usize..].chunks_exact(4) {
+    for body in particles[sim.cheese_count as usize..].as_chunks::<4>().0 {
         for i in 0..4 {
             for j in i + 1..4 {
                 let distance = Vec3::from_slice(&body[i].position)

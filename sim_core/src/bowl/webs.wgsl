@@ -54,6 +54,7 @@ fn sharedRoot(i: u32, j: u32, age: f32)->f32 {
         return 0.;
     }
     let h = u.settings.y;
+    if crossesSkillet(food[i].x.xyz,food[j].x.xyz,0.) { return 0.; }
     let length0 = distance(food[i].x.xyz, food[j].x.xyz);
     let attachment = 1.-smoothstep(1.55*h, 2.75*h, length0);
     let alignment = smoothstep(0.51, 0.94, dot(a.xyz, b.xyz));
@@ -65,6 +66,7 @@ fn sharedRoot(i: u32, j: u32, age: f32)->f32 {
     var narrow = dot(near, across);
     var widest = length(near);
     for (var k = 1u;k<=ROOT_STEPS;k++) {
+        if crossesSkillet(mesh.roots[i].path[k].xyz,mesh.roots[j].path[k].xyz,0.) { return 0.; }
         let delta = mesh.roots[i].path[k].xyz-mesh.roots[j].path[k].xyz;
         narrow = min(narrow, dot(across, delta));
         widest = max(widest, length(delta));
@@ -107,21 +109,46 @@ fn webPoint(a: u32, b: u32, strength: f32, u0: f32, v: f32)->WebPoint {
     return WebPoint(joinSurface(Point(vec4f(p, occlusion(p, front)), vec4f(front, 2.*half)), color),
                     joinSurface(Point(vec4f(q, occlusion(q, back)), vec4f(back, 2.*half)), color));
 }
+fn webQuad(i:u32, j:u32, a:PullVertex, b:PullVertex, c:PullVertex, d:PullVertex) {
+    let span = pullQuad(a,b,c,d);
+    if REFIT && span.x<arrayLength(&vertices) {
+        // Move the membrane with the two parcel roots it joins.
+        let anchors = (i+1u)|((j+1u)<<16u);
+        for (var v=0u; v<6u; v++) {
+            draw.records[record(span.x+v)].w = anchors;
+        }
+    }
+}
+
 // Share the 17 by 9 grid across two rows of quads per lane. It fits
 // within the 16 KiB workgroup storage limit.
 var<workgroup> webGrid: array<WebPoint, 153>;
 var<workgroup> webStrength: f32;
 
 @compute @workgroup_size(64)
-fn webs(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) lane: u32) {
-    let k = group.x;
+fn selectWebs(@builtin(global_invocation_id) id: vec3u) {
+    let k = id.x;
+    if k<u.counts.y*3u && links[k].j!=0u && links[k].activeTime==0. &&
+            mesh.roots[k/3u].axis.w>0. && mesh.roots[links[k].j-1u].axis.w>0. {
+        enqueue(WEB_COUNT, k);
+    }
+}
+
+@compute @workgroup_size(64)
+fn webs(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) lane: u32,
+        @builtin(num_workgroups) groups: vec3u) {
+    let count = linkCount(WEB_COUNT, lane);
+    for (var i = group.x; i<count; i+=groups.x) {
+        web(queuedLink(i), lane);
+        workgroupBarrier();
+    }
+}
+
+fn web(k: u32, lane: u32) {
     let i = k/3u;
     let edge = links[k];
     if lane==0u {
-        webStrength = 0.;
-        if edge.j!=0u && edge.activeTime==0. {
-            webStrength = sharedRoot(i, edge.j-1u, edge.age);
-        }
+        webStrength = sharedRoot(i, edge.j-1u, edge.age);
     }
     let strength = workgroupUniformLoad(&webStrength);
     if strength<0.06 {
@@ -139,10 +166,10 @@ fn webs(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) la
         let b = webGrid[index+1u];
         let c = webGrid[index+18u];
         let d = webGrid[index+17u];
-        pullQuad(a.top, d.top, c.top, b.top);
-        pullQuad(a.bottom, d.bottom, c.bottom, b.bottom);
+        webQuad(i,j,a.top, d.top, c.top, b.top);
+        webQuad(i,j,a.bottom, d.bottom, c.bottom, b.bottom);
         if y==7u {
-            pullQuad(d.top, d.bottom, c.bottom, c.top);
+            webQuad(i,j,d.top, d.bottom, c.bottom, c.top);
         }
     }
 }

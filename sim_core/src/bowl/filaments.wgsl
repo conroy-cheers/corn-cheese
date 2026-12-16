@@ -8,7 +8,55 @@ struct Section {
     major: vec3f, minor: vec3f,
     tangent: vec3f, fork: f32,
 }
+// Queue only candidates with live geometry. Web selection runs after
+// the strand pass, so the two lists can reuse the same three words per
+// parcel. Each active link still has its own parallel ring or web build.
+const PULL_COUNT = 9u;
+const WEB_COUNT = 10u;
+
+fn enqueue(counter: u32, k: u32) {
+    let i = atomicAdd(&draw.args[counter], 1u);
+    mesh.roots[i/3u].queue[i%3u] = k;
+}
+
+@compute @workgroup_size(64)
+fn selectPulls(@builtin(global_invocation_id) id: vec3u) {
+    let k = id.x;
+    if k<u.counts.y*3u && links[k].j!=0u && links[k].activeTime!=0. {
+        let a = food[k/3u].x.xyz;
+        let b = food[links[k].j-1u].x.xyz;
+        let broken = links[k].activeTime<0.;
+        if blockedPull(k,a,b,drape(a,b,!broken),broken) { return; }
+        enqueue(PULL_COUNT, k);
+    }
+}
+
 var<workgroup> live: u32;
+fn linkCount(counter: u32, lane: u32)->u32 {
+    if lane==0u { live = atomicLoad(&draw.args[counter]); }
+    return workgroupUniformLoad(&live);
+}
+
+fn queuedLink(i: u32)->u32 {
+    return mesh.roots[i/3u].queue[i%3u];
+}
+var<workgroup> pullIndex: u32;
+
+// Parametric coordinates on the physical six-segment strand. The packed
+// key survives arbitrary quad allocation order and changes in tessellation.
+fn bindPull(span:vec2u, first:u32, last:u32) {
+    if !REFIT || span.x>=arrayLength(&vertices) { return; }
+    let k = 0x80000000u|pullIndex;
+    let a = k | (u32(round(spine[first].w*32767.))<<16u);
+    let b = k | (u32(round(spine[last].w*32767.))<<16u);
+    let i = record(span.x);
+    draw.records[i+span.y].w=a;
+    draw.records[i+1u].w=a;
+    draw.records[i+2u-span.y].w=b;
+    draw.records[i+3u+span.y].w=b;
+    draw.records[i+4u].w=b;
+    draw.records[i+5u-span.y].w=a;
+}
 // Positions in xyz and material coordinates in w.
 var<workgroup> spine: array<vec4f, 64>;
 var<workgroup> width: array<f32, 64>;
@@ -23,12 +71,10 @@ fn rootSupport(x: vec3f)->vec2f {
     let p = gridAt(x);
     let base = vec3i(floor(p));
     var rho = 0.;
-    if all(base>=vec3i(0)) && all(base<vec3i(111)) {
-        for (var j = 0u;j<8u;j++) {
-            let off = vec3i(i32(j&1u), i32((j>>1u)&1u), i32(j>>2u));
-            let w = 1.-abs(fract(p)-vec3f(off));
-            rho+=w.x*w.y*w.z*(iso(linear(base+off))+ISOVALUE);
-        }
+    for (var j = 0u;j<8u;j++) {
+        let off = cornerOf(j);
+        let w = 1.-abs(fract(p)-vec3f(off));
+        rho+=w.x*w.y*w.z*(iso(linear(base+off))+ISOVALUE);
     }
     let local = transpose(basis(motor.pose.w, motor.angles.x))*(x-motor.pose.xyz);
     let q = local.xy/size;
@@ -114,7 +160,7 @@ fn buildPiece(first: u32, last: u32, volume: f32, phase: f32, damage: f32, guide
         let shape = mix(mix(1.06, flatten, exposed), 1.06+1.08*load, lip);
         let window = (t-center)/(0.24+0.065*sin(angle));
         let fork = spread*exposed*(1.-lip)*pow(max(0., 1.-window*window), 1.55);
-        sections[i] = Section(spine[i].xyz, radius, major*(radius*shape), minor*(radius/shape), axis, fork);
+        sections[i] = Section(spine[i].xyz, radius, major*(radius*shape), minor*(radius/shape), axis, select(0., fork, enabled(FX_Forks)));
     }
 }
 
@@ -145,7 +191,7 @@ struct PullVertex { point: Point, color: vec4f }
 fn joinSurface(p: Point, color: vec4f)->PullVertex {
     let x = p.p.xyz;
     let cell = vec3i(floor(gridAt(x)));
-    if u.display.y!=0u || any(cell<vec3i(1)) || any(cell>vec3i(109)) {
+    if !enabled(FX_SurfaceJoin) || u.display.y!=0u {
         return PullVertex(p, color);
     }
     var pos = vec4f(0.);
@@ -154,10 +200,11 @@ fn joinSurface(p: Point, color: vec4f)->PullVertex {
     for (var z = -1;z<=1;z++) {
         for (var y = -1;y<=1;y++) {
             for (var i = -1;i<=1;i++) {
-                let v = mesh.cells[linear(cell+vec3i(i, y, z))];
-                if v.p.w==0. {
+                let index = linear(cell+vec3i(i, y, z));
+                if !hasVertex(index) {
                     continue;
                 }
+                let v = mesh.cells[index];
                 let d = (v.p.xyz-x)/dx;
                 let w = max(0., 1.-dot(d, d)/2.56);
                 let weight = w*w*smoothstep(-0.97, -0.44, dot(p.n.xyz, v.n.xyz))/(0.35+dot(d, d));
@@ -245,6 +292,7 @@ fn dome(index: u32, sign0: f32, a: vec2f, b: vec2f, color: vec4f) {
         let oldX = old.center+ringOffset(old,a)*cos(angle)+tip*sin(angle);
         let oldY = old.center+ringOffset(old,b)*cos(angle)+tip*sin(angle);
         let span = pullQuad(p, q, y, x);
+        bindPull(span,index,index);
         trackQuad(span,oldA-p.point.p.xyz,oldB-q.point.p.xyz,oldY-y.point.p.xyz,oldX-x.point.p.xyz,false,elapsed!=0u);
         oldA = oldX;
         oldB = oldY;
@@ -254,14 +302,16 @@ fn dome(index: u32, sign0: f32, a: vec2f, b: vec2f, color: vec4f) {
 }
 
 @compute @workgroup_size(64)
-fn filaments(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) lane: u32) {
-    let k = group.x;
-    if lane==0u {
-        live = select(0u, 1u, links[k].j!=0u && links[k].activeTime!=0.);
+fn filaments(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_index) lane: u32,
+             @builtin(num_workgroups) groups: vec3u) {
+    let count = linkCount(PULL_COUNT, lane);
+    for (var i = group.x; i<count; i+=groups.x) {
+        filament(queuedLink(i), lane);
+        workgroupBarrier();
     }
-    if workgroupUniformLoad(&live)==0u {
-        return;
-    }
+}
+
+fn filament(k: u32, lane: u32) {
     let link = links[k];
     let a = food[k/3u];
     let b = food[link.j-1u];
@@ -272,6 +322,13 @@ fn filaments(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_inde
     knots[6] = b.x.xyz;
     for (var i = 0u;i<5u;i++) {
         knots[i+1u] = pullNode(k, i+1u, a.x.xyz, b.x.xyz, guide);
+    }
+    if REFIT {
+        if lane==0u { pullIndex=k; }
+        if lane<7u {
+            let identity = select(k+1u,link.j,lane==1u);
+            draw.records[knotBase(k/3u)+lane] = vec4u(bitcast<vec3u>(knots[lane]),identity);
+        }
     }
     var lengthOf: array<f32, 6>;
     var total = 0.;
@@ -372,6 +429,20 @@ fn filaments(@builtin(workgroup_id) group: vec3u, @builtin(local_invocation_inde
         let offset = select(0u, select(lip, count-lip, end), guide.guided && end==guide.reverse);
         sampleRoot(owner, count, end, lane%(ROOT_STEPS+1u), link, offset);
     }
+    // Webs use the sampled roots above even when the strand itself is hidden.
+    if !enabled(FX_Strands) { return; }
+    // Shade one sector of a cap per lane. Sampling the nearby liquid
+    // for all ten sectors on the end ring's single lane serialized most
+    // of this pass. A torn strand has four caps, an intact strand two.
+    let end = lane/SIDES;
+    if enabled(FX_Caps) && end<select(2u,4u,broken) {
+        let index = select(select(0u,count,end==1u),select(split,split-1u,end==3u),end>=2u);
+        let j = lane%SIDES;
+        let a0 = f32(j)*2.*PI/f32(SIDES);
+        let a1 = f32((j+1u)%SIDES)*2.*PI/f32(SIDES);
+        let color = strandTint(mix(a.v.w,b.v.w,spine[index].w),sections[index].tangent);
+        dome(index,select(-1.,1.,end%2u==1u),vec2f(cos(a0),sin(a0)),vec2f(cos(a1),sin(a1)),color);
+    }
     if lane>=count || lane+1u==split {
         return;
     }
@@ -404,16 +475,11 @@ fn drawRings(lane: u32, first: u32, last: u32, color0: vec4f, color1: vec4f, fin
         let nextP = strandVertex(lane, first, last, circle, fine, color0);
         let nextQ = strandVertex(lane+1u, first, last, circle, fine, color1);
         let quadId = pullQuad(p, nextP, nextQ, q);
+        bindPull(quadId,lane,lane+1u);
         trackQuad(quadId,oldP.center+ringOffset(oldP,prevCircle)-p.point.p.xyz,
             oldP.center+ringOffset(oldP,circle)-nextP.point.p.xyz,
             oldQ.center+ringOffset(oldQ,circle)-nextQ.point.p.xyz,
             oldQ.center+ringOffset(oldQ,prevCircle)-q.point.p.xyz, fine,matched);
-        if !fine && lane==first {
-            dome(first, -1., prevCircle, circle, color0);
-        }
-        if !fine && lane+1u==last {
-            dome(last, 1., prevCircle, circle, color1);
-        }
         prevCircle = circle;
         p = nextP;
         q = nextQ;

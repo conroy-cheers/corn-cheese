@@ -2,11 +2,8 @@
 # Run from the workspace root in the development shell.
 set -eu -o pipefail
 cargo build --locked --release -p sim_bench
-runner=()
-if [[ -n ${CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER:-} ]]; then
-  runner+=("$CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER")
-fi
-bench=("${runner[@]}" target/release/sim_bench --bowl)
+# Use the same target runner as the interactive app and Cargo tests.
+bench=(cargo run --quiet --locked --release -p sim_bench -- --bowl)
 passed=0
 for seed in {1..10}; do
   echo "Scoop seed $seed"

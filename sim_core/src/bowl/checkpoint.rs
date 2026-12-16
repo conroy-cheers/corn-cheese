@@ -10,6 +10,16 @@ use std::{
 };
 
 impl Bowl {
+    /// Mirror an accepted tick into a separate render reference. Reconstruct
+    /// separately so neither view overwrites the other's cached motion.
+    pub fn mirror_for_render(&self, e: &mut wgpu::CommandEncoder, source: &Self) {
+        assert_eq!(self.header(), source.header());
+        for (a, b) in source.persistent().into_iter().zip(self.persistent()) {
+            e.copy_buffer_to_buffer(a, 0, b, 0, a.size());
+        }
+        self.frame.set(source.frame.get());
+    }
+
     fn persistent(&self) -> [&Buffer; 5] {
         [
             &self.particles,
@@ -33,7 +43,7 @@ impl Bowl {
             c.substeps,
             self.len,
             self.cheese,
-            0,
+            if c.hz == 60 { 0 } else { c.hz }, // zero in earlier 60 Hz snapshots
         ]
     }
     pub fn save_start(&self, d: &Device, q: &Queue, path: &Path) -> Result<()> {
@@ -81,7 +91,17 @@ impl Bowl {
         }
         ensure!(file.read(&mut [0])? == 0, "trailing checkpoint data");
         self.validate_blocks(&blocks)?;
-        self.frame.set(temporal::Frame::new());
+        // A frame-timed replay needs the saved time and substep origin,
+        // while its render history starts fresh.
+        let motor: [f32; 32] = bytemuck::pod_read_unaligned(&blocks[3]);
+        let mut frame = temporal::Frame::new(self.config);
+        frame.elapsed = std::time::Duration::try_from_secs_f32(motor[20])?;
+        frame.steps = motor[21] as u64;
+        self.frame.set(frame);
+        self.mesh_tick.set(None);
+        self.spoon.clear_film(q);
+        // The high-rate solver may reuse its neighbor list across ticks.
+        q.write_buffer(&self.candidates, 0, &1u32.to_ne_bytes());
         for (b, data) in self.persistent().into_iter().zip(blocks) {
             q.write_buffer(b, 0, &data);
         }
@@ -93,8 +113,10 @@ impl Bowl {
         };
         let words = |bytes: &[u8]| {
             bytes
-                .chunks_exact(4)
-                .map(|w| u32::from_ne_bytes(w.try_into().unwrap()))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|w| u32::from_ne_bytes(*w))
                 .collect::<Vec<_>>()
         };
         let m = words(motor);
@@ -108,21 +130,27 @@ impl Bowl {
         );
         for b in [particles, threads] {
             ensure!(
-                b.chunks_exact(4)
-                    .all(|s| f32::from_ne_bytes(s.try_into().unwrap()).is_finite()),
+                b.as_chunks::<4>()
+                    .0
+                    .iter()
+                    .all(|s| f32::from_ne_bytes(*s).is_finite()),
                 "nonfinite checkpoint data"
             );
         }
         ensure!(
             coating
-                .chunks_exact(4)
-                .all(|s| (0.0..=1.0).contains(&f32::from_ne_bytes(s.try_into().unwrap()))),
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|s| (0.0..=1.0).contains(&f32::from_ne_bytes(*s))),
             "invalid kernel coating"
         );
         let mut owners = vec![false; self.cheese as usize];
         let mut count = 0;
         for (k, l) in words(links)
-            .chunks_exact(12)
+            .as_chunks::<12>()
+            .0
+            .iter()
             .take(self.cheese as usize * 3)
             .enumerate()
         {
@@ -163,7 +191,7 @@ fn upgrade_film(old: &[u8]) -> Vec<u8> {
         equator + 3 * SECTORS / 4,
     ];
     let mut out = Vec::new();
-    for film in old.chunks_exact(FILM_SITES as usize * 4) {
+    for film in old.as_chunks::<{ FILM_SITES as usize * 4 }>().0 {
         for i in axes {
             let start = i as usize * 4;
             out.extend_from_slice(&film[start..start + 4]);
@@ -187,8 +215,10 @@ mod tests {
         }
         let bytes = upgrade_film(bytemuck::cast_slice(&old));
         let new: Vec<_> = bytes
-            .chunks_exact(4)
-            .map(|b| f32::from_ne_bytes(b.try_into().unwrap()))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| f32::from_ne_bytes(*b))
             .collect();
         assert_eq!(new.len(), 2 * FILM_STRIDE as usize);
         let f = &new[FILM_STRIDE as usize..];

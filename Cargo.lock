@@ -1814,6 +1814,10 @@ dependencies = [
  "log",
  "pollster",
  "sim_core",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+ "web-time",
  "wgpu",
  "winit",
 ]

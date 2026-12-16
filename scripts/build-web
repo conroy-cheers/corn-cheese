@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+cargo build --locked --release -p sim_app --target wasm32-unknown-unknown
+target_dir="${CARGO_TARGET_DIR:-target}"
+out="$target_dir/web"
+wasm-bindgen --target web --no-typescript --out-dir "$out" \
+  "$target_dir/wasm32-unknown-unknown/release/sim_app.wasm"
+# Keep the WebGPU compatibility and diagnostic hooks local to this module.
+for method in requestAdapter requestDevice createShaderModule createComputePipeline createRenderPipeline; do
+  grep -Fq "arg0.$method(arg1)" "$out/sim_app.js"
+done
+sed -E -i.bak \
+  -e 's/arg0\.requestAdapter\(arg1\)/requireGpu(() => arg0.requestAdapter(arg1))/g' \
+  -e 's/arg0\.requestDevice\(arg1\)/requestSkilletDevice(arg0, arg1)/g' \
+  -e 's/arg0\.(createShaderModule|createComputePipeline|createRenderPipeline)\(arg1\)/compileSkilletShader(arg0, "\1", arg1)/g' \
+  "$out/sim_app.js"
+rm "$out/sim_app.js.bak"
+cat sim_app/web/gpu.js >> "$out/sim_app.js"
+cp sim_app/web/index.html "$out/"
+# The public route serves only index.html, sim_app.js and sim_app_bg.wasm.
+# Keep the preview independent of WASM without adding more public paths.
+{
+  echo 'const wire = `'
+  cat sim_core/src/bowl/wire.wgsl
+  echo '`;'
+  printf "const openingMesh = '"
+  base64 < sim_app/web/opening.mesh | tr -d '\n'
+  echo "';"
+  cat sim_app/web/opening.js sim_app/web/fallback.js
+} >> "$out/sim_app.js"
+printf 'WebGPU app built in %s\n' "$out"

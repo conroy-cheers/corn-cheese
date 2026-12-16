@@ -479,7 +479,9 @@ impl Simulation {
             return false;
         }
         let mut v: Vec<_> = solution
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .map(|s| Vec3::new(s[0], s[1], s[2]))
             .collect();
         for i in 0..n {

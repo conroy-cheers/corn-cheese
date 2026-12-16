@@ -1,13 +1,31 @@
 //! GPU bowl. The app and benchmark use the same simulation and indirect draw path.
 mod checkpoint;
+
+// Each 2x2 patch has four distinct corner IDs, so either diagonal gives
+// three different basis vectors. Zero is reserved for untagged geometry.
+fn wire_corner(col: usize, row: usize) -> u32 {
+    1 + (col & 1) as u32 + 2 * (row & 1) as u32
+}
+#[cfg(not(target_arch = "wasm32"))]
+mod opening;
+#[cfg(not(target_arch = "wasm32"))]
+pub use opening::opening_mesh;
+pub(crate) mod culling;
 mod scene;
+pub(crate) mod screen;
+pub(crate) mod skillet;
+pub(crate) mod spoon;
+pub use spoon::handle_grip;
+pub(crate) mod visuals;
+pub use visuals::{Effect, MeshSettings, Visuals};
 pub(crate) mod temporal;
 #[cfg(test)]
 mod tests;
-use crate::continuum::render::{RenderSettings, Renderer};
+use crate::continuum::render::{BowlDraw, RenderSettings, Renderer};
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
 pub use scene::*;
+use std::time::Duration;
 use wgpu::{Buffer, BufferUsages as Usage, Device, Queue, util::DeviceExt};
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable, PartialEq)]
@@ -50,6 +68,10 @@ pub enum Coating {
 #[derive(Clone, Copy, Debug)]
 pub struct Controls {
     pub pose: Pose,
+    /// Constrain the spoon horizontally to the cursor while solving for height and tilt.
+    pub direct_xy: bool,
+    /// If present, constrain the projected handle instead of the pivot.
+    pub grip: Option<GripRay>,
     pub cooling: f32,
     pub viscosity: f32,
     pub wetting: f32,
@@ -57,6 +79,7 @@ pub struct Controls {
     pub cohesion: f32,
     pub thermal_view: bool,
     pub points: bool,
+    pub visuals: Visuals,
     /// Show the deposited film and contact meniscus without affecting mechanics.
     pub show_coating: bool,
     pub coating: Coating,
@@ -71,6 +94,8 @@ impl Default for Controls {
     fn default() -> Self {
         Self {
             pose: Pose::default(),
+            direct_xy: false,
+            grip: None,
             cooling: 0.,
             viscosity: 0.68,
             wetting: 1.,
@@ -78,6 +103,7 @@ impl Default for Controls {
             cohesion: 1.,
             thermal_view: false,
             points: false,
+            visuals: Visuals::default(),
             show_coating: true,
             coating: Coating::Hybrid,
             temporal: true,
@@ -94,19 +120,25 @@ struct Params {
     settings: [f32; 4],
     material: [f32; 4],
     display: [u32; 4],
+    disabled: [u32; 4],
+    timing: [f32; 4],
+    grip: [f32; 4],
 }
 impl Params {
     fn new(c: Config, n: u32, len: u32, u: Controls) -> Self {
         Self {
             counts: [len, n, c.substeps, c.tensile as u32],
+            timing: [0., 0., 0., c.hz as f32],
+            grip: [0.; 4],
             goal: u.pose.center.extend(u.pose.pitch).to_array(),
             settings: [
                 u.pose.yaw,
                 c.spacing,
-                1. / (60. * c.substeps as f32),
+                1. / (c.hz * c.substeps) as f32,
                 u.cooling,
             ],
             material: [u.viscosity, u.wetting, u.elasticity, u.cohesion],
+            disabled: u.visuals.uniform(),
             display: [
                 u.thermal_view as u32,
                 u.points as u32,
@@ -126,8 +158,8 @@ impl Passes {
             label: Some(names[0]),
             source: wgpu::ShaderSource::Wgsl(
                 format!(
-                    "const SECTORS = {SECTORS}u; const RINGS = {RINGS}u; const ROOT_STEPS = {ROOT_STEPS}u; const RINGS_PER_PULL = {RINGS_PER_PULL}u;\n{}\n{}",
-                    include_str!("common.wgsl"),
+                    "const SECTORS = {SECTORS}u; const RINGS = {RINGS}u; const ROOT_STEPS = {ROOT_STEPS}u; const RINGS_PER_PULL = {RINGS_PER_PULL}u;\nconst HANDLE_GRIP = vec3f(0.,{},{}); const SKILLET_RIM = {SKILLET_RIM}; const COUNTER_Z = {COUNTER_Z};\n{}\n{}",
+                    handle_grip().y, handle_grip().z, include_str!("common.wgsl"),
                     src
                 )
                 .into(),
@@ -211,12 +243,45 @@ const ROOT_STEPS: u64 = 8;
 const RINGS_PER_PULL: u64 = 61;
 // Eleven shading floats and a packed Uint16x4 backward motion attribute.
 pub(crate) const BOWL_VERTEX_BYTES: u64 = 52;
-const FIELD: u32 = 112 * 112 * 112;
+// Dense pan lattice plus a sparse extension for spills. An extra, never
+// written sample provides zero density for unallocated neighbors.
+const SPILL_SLOTS: u32 = 1 << 16;
+impl Config {
+    // Keep the same 2 mm lattice. Beyond the compact volume, spills and
+    // the edges of high lifts already use the sparse extension.
+    fn grid_width(self) -> u32 {
+        if self.mobile { 80 } else { 112 }
+    }
+    fn field_size(self) -> u32 {
+        self.grid_width().pow(3) + SPILL_SLOTS
+    }
+}
 const GRID: u32 = 32 * 32 * 32;
 // Each candidate column reserves two vec4s for the reference and packed position.
 // The header holds two counters (padded to vec4 alignment), then GRID ranges.
 const CANDIDATE_CAPACITY: u64 = 192;
+// The physical radius of a corn proxy does not shrink with parcel spacing.
+const PROXY_CAPACITY: u64 = 384;
+// Three ten-bit counts share the fourth word of each reference position.
+const _: () = assert!(CANDIDATE_CAPACITY < 1024 && PROXY_CAPACITY < 1024);
+const PROXY_LANES: u32 = 16;
+const _: () = assert!(PROXY_LANES.is_power_of_two() && PROXY_LANES <= 64);
 const MAX_VERTICES: u64 = 2_100_000;
+
+/// Sampled asynchronously after a draw. Physics always includes the full bowl.
+#[derive(Clone, Copy, Debug)]
+pub struct BowlTelemetry {
+    pub motor: [f32; 32],
+    pub culled: Option<u32>,
+}
+
+#[derive(Clone, Copy)]
+struct MeshTick {
+    built: u64,
+    updated: u64,
+    settings: MeshSettings,
+}
+
 pub struct Bowl {
     pub config: Config,
     pub cheese: u32,
@@ -229,15 +294,50 @@ pub struct Bowl {
     links: Buffer,
     threads: Buffer,
     coating: Buffer,
+    candidates: Buffer,
     physics: Passes,
     saved: [Buffer; 4],
     recovery: Passes,
     surface: Passes,
     corn: Passes,
+    spoon: spoon::Spoon,
+    skillet: skillet::Skillet,
+    kernels: culling::Kernels,
     field: Buffer,
+    net: Buffer,
+    screen: Option<screen::Surface>,
+    mesh_tick: std::cell::Cell<Option<MeshTick>>,
     vertices: Buffer,
     args: Buffer,
 }
+impl Config {
+    /// Refit for at most 8 ms. Finer bowls can also amortize reconstruction
+    /// at 400 Hz while retaining their full kernel and shading quality.
+    pub fn mesh_interval(self) -> u64 {
+        match self.hz {
+            1000 => 8,
+            400 if self.spacing < 0.003 => 3,
+            _ => 1,
+        }
+    }
+}
+
+fn skin_source(c: Config) -> String {
+    let width = c.grid_width();
+    let mobile = c.mobile;
+    let skin = concat!(
+        include_str!("surface.wgsl"),
+        "\n",
+        include_str!("flow.wgsl")
+    );
+    format!(
+        "const WIDTH = {width}u; const MOBILE = {mobile}; const REFIT = {}; const MAX_TICKS = {}.; const SPILL_SLOTS = {SPILL_SLOTS}u;\n{}\n{skin}",
+        c.mesh_interval() > 1,
+        c.motion_ticks(),
+        visuals::WGSL
+    )
+}
+
 impl Bowl {
     pub fn new(d: &Device, c: Config) -> Self {
         assert!(c.valid());
@@ -266,13 +366,18 @@ impl Bowl {
         let threads = storage(d, n as u64 * 3 * 160, "strand nodes", empty);
         let grid = storage(d, (2 * GRID + len * 3) as u64 * 4, "grid", empty);
         let scratch = storage(d, len as u64 * 64, "contact", empty);
-        // Candidate columns use the particle count as stride, so adjacent lanes
+        // Each set of columns uses its own particle count as stride, so adjacent lanes
         // read adjacent IDs. A dense particle can fall back to an exhaustive scan.
         // WGSL requires at least one aligned element after the fixed header
         // even when a scene contains only the spoon and bowl.
         let candidates = storage(
             d,
-            (u64::from(len.max(1)) * (CANDIDATE_CAPACITY + 8) + 4 + 4 * GRID as u64) * 4,
+            (8 * u64::from(len.max(1))
+                + CANDIDATE_CAPACITY * u64::from(n)
+                + PROXY_CAPACITY * u64::from(len - n)
+                + 4
+                + 4 * GRID as u64)
+                * 4,
             "neighbors",
             empty,
         );
@@ -282,14 +387,22 @@ impl Bowl {
             "kernel coating",
             empty,
         );
+        // Shorter time steps allow a smaller Verlet skin. The rebuild
+        // threshold stays at half the skin for every preset.
+        let pad = match c.hz {
+            1000 => 0.00075,
+            400 => 0.00095,
+            _ => 0.00165,
+        };
         let physics = Passes::new(
             d,
             &format!(
-                "const CAPACITY = {CANDIDATE_CAPACITY}u;\n{}",
+                "const CAPACITY = {CANDIDATE_CAPACITY}u; const PROXY_CAPACITY = {PROXY_CAPACITY}u; const PAD = {pad}; const PROXY_LANES = {PROXY_LANES}u;\nconst LIP_WIDTH = {LIP_WIDTH}; const LIP_REACH = {LIP_REACH};\n{}",
                 include_str!("physics.wgsl")
             ),
             &[
                 "drive",
+                "blockedTiles",
                 "relieve",
                 "predict",
                 "clear",
@@ -302,6 +415,7 @@ impl Bowl {
                 "tension",
                 "velocity",
                 "commit",
+                "loadTiles",
                 "reaction",
                 "coat",
                 "wetKernel",
@@ -324,20 +438,43 @@ impl Bowl {
                 (8, &coating),
             ],
         );
+        let refit = c.mesh_interval() > 1;
+        let field_stride = u64::from(c.field_size()) + 1;
         let field = storage(
             d,
             // Four density/occupancy channels and five flow moment channels.
-            FIELD as u64 * 9 * 4,
+            (field_stride * (9 + u64::from(refit)) + u64::from(SPILL_SLOTS)) * 4,
             "density, corn, filtered surface, strand occupancy and flow",
             empty,
         );
+        let kernels = culling::Kernels::new(d, (len - n) / 2);
+        // Retire the old expanded corn reservation. At 1000 Hz retain
+        // room for just as much cheese as with the coarsest kernel grid.
+        let capacity = if c.mobile {
+            850_000
+        } else {
+            MAX_VERTICES - u64::from(kernels.draw(c.hz == 1000).index_count())
+        };
         let vertices = storage(
             d,
-            MAX_VERTICES * BOWL_VERTEX_BYTES,
+            capacity * BOWL_VERTEX_BYTES,
             "bowl triangles",
             Usage::VERTEX,
         );
-        let args = storage(d, 256, "draw count", Usage::INDIRECT);
+        // Keep the indirect arguments and the short-lived material bindings
+        // in one allocation to stay within the eight storage buffer limit.
+        let bindings = if refit {
+            // Two parcel records plus seven reference and seven moved knots.
+            capacity + u64::from(n) * 16
+        } else {
+            1
+        };
+        let args = storage(
+            d,
+            256 + bindings * 16,
+            "draw count and material bindings",
+            Usage::INDIRECT,
+        );
         // Mesh scratch shares one storage binding. Each endpoint has a
         // direction/strength vec4 and ROOT_STEPS+1 samples of the strand.
         // A parcel anchors at most one live pull. Two snapshots of its
@@ -348,22 +485,21 @@ impl Bowl {
         let root_size = 16 * (ROOT_STEPS + 3) + 2 * snapshot + 3 * 32;
         let net = storage(
             d,
-            16 + FIELD as u64 * 32 + u64::from(n.max(1)) * root_size,
+            16 + field_stride * 32 + u64::from(n.max(1)) * root_size,
             "surface net and strand roots",
             empty,
         );
-        let skin = concat!(
-            include_str!("surface.wgsl"),
-            "\n",
-            include_str!("flow.wgsl")
-        );
+        let skin = skin_source(c);
+        let spoon = spoon::Spoon::new(d, &skin, &params, &field, &motor);
         let geometry = concat!(
             "\n",
             include_str!("filaments.wgsl"),
             "\n",
             include_str!("motion.wgsl"),
             "\n",
-            include_str!("webs.wgsl")
+            include_str!("webs.wgsl"),
+            "\n",
+            include_str!("refit.wgsl")
         );
         let surface = Passes::new(
             d,
@@ -374,9 +510,14 @@ impl Bowl {
                 "filterSurface",
                 "cells",
                 "faces",
-                "solids",
+                "finishDraw",
+                "selectPulls",
                 "filaments",
+                "selectWebs",
                 "webs",
+                "saveMesh",
+                "moveKnots",
+                "refit",
             ],
             &[
                 (0, &params),
@@ -393,15 +534,14 @@ impl Bowl {
         // Keep each pipeline within the eight storage bindings on the device.
         let corn = Passes::new(
             d,
-            skin,
+            &skin,
             &["kernels"],
             &[
                 (0, &params),
                 (1, &particles),
                 (2, &field),
                 (5, &motor),
-                (6, &vertices),
-                (7, &args),
+                (6, &kernels.vertices),
                 (9, &coating),
             ],
         );
@@ -426,7 +566,7 @@ impl Bowl {
         Self {
             config: c,
             controls: std::cell::Cell::new(Controls::default()),
-            frame: std::cell::Cell::new(temporal::Frame::new()),
+            frame: std::cell::Cell::new(temporal::Frame::new(c)),
             cheese: n,
             len,
             params,
@@ -435,18 +575,27 @@ impl Bowl {
             links,
             threads,
             coating,
+            candidates,
             physics,
             saved,
             recovery,
             surface,
+            spoon,
+            skillet: skillet::Skillet::new(d),
             corn,
+            kernels,
             field,
+            net,
+            screen: None,
+            mesh_tick: std::cell::Cell::new(None),
             vertices,
             args,
         }
     }
     pub fn reset(&self, q: &Queue) {
-        self.frame.set(temporal::Frame::new());
+        self.frame.set(temporal::Frame::new(self.config));
+        self.mesh_tick.set(None);
+        self.spoon.clear_film(q);
         let (p, _) = seed(self.config);
         if !p.is_empty() {
             q.write_buffer(&self.particles, 0, bytemuck::cast_slice(&p));
@@ -458,15 +607,78 @@ impl Bowl {
     }
     pub fn controls(&self, q: &Queue, u: Controls) {
         self.controls.set(u);
-        q.write_buffer(
-            &self.params,
-            0,
-            bytemuck::bytes_of(&Params::new(self.config, self.cheese, self.len, u)),
-        );
+        let mut params = Params::new(self.config, self.cheese, self.len, u);
+        let frame = self.frame.get();
+        if !frame.delta.is_zero() {
+            params.counts[2] = frame.substeps;
+            params.settings[2] = frame.delta.as_secs_f32() / frame.substeps as f32;
+            params.timing[0] = frame.tick as f32;
+            params.timing[1] = (frame.elapsed - frame.delta).as_secs_f32();
+            params.timing[2] = (frame.steps - u64::from(frame.substeps)) as f32;
+        }
+        // xy are diagnostic bitsets. z replaces only the pool with a
+        // projected surface, retaining the mesh on lifted cheese.
+        params.disabled[2] = u32::from(self.screen_surface().is_some());
+        params.disabled[3] = u32::from(u.direct_xy);
+        if let Some(ray) = u.grip.filter(|_| u.direct_xy) {
+            // For handle steering goal.xy is the ray origin. The motor
+            // evaluates the offset at the solved pitch, yaw and height.
+            params.goal[..2].copy_from_slice(&ray.origin.to_array());
+            params.grip = [ray.slope.x, ray.slope.y, spoon_reach(u.pose.center.z), 0.];
+        }
+        q.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
     }
-    /// Encode exactly one 60 Hz tick. Caller submits between different controls.
+    /// Encode exactly one fixed tick. Caller submits between different controls.
     pub fn tick<'a>(&'a self, e: &'a mut wgpu::CommandEncoder) {
         self.frame.set(self.frame.get().next());
+        let polish = match self.config.hz {
+            1000 => 2,
+            400 => 4,
+            _ => 6,
+        };
+        self.solve(e, self.config.substeps, self.config.iterations, polish);
+    }
+
+    /// One motor sample, recovery snapshot and surface history per presented
+    /// frame. Divide the measured interval evenly to bound prediction errors.
+    /// Returns the number of internal steps for benchmark accounting.
+    pub fn advance_frame(
+        &self,
+        q: &Queue,
+        e: &mut wgpu::CommandEncoder,
+        u: Controls,
+        delta: Duration,
+    ) -> u32 {
+        let delta = frame_duration(delta.min(self.config.frame_limit()));
+        let max_step = if self.config.spacing < 0.0025 {
+            0.0025
+        } else {
+            0.0043
+        };
+        let substeps = (delta.as_secs_f32() / max_step).ceil() as u32;
+        let dt = delta.as_secs_f32() / substeps as f32;
+        let (iterations, polish) = if dt < 0.002 {
+            (1, 2)
+        } else if dt <= 0.0025 {
+            (3, 4)
+        } else if self.config.mobile && self.config.spacing >= 0.003 {
+            (3, 6)
+        } else {
+            (4, 6)
+        };
+        self.frame.set(self.frame.get().advance(delta, substeps));
+        self.controls(q, u);
+        self.solve(e, substeps, iterations, polish);
+        substeps
+    }
+
+    fn solve<'a>(
+        &'a self,
+        e: &'a mut wgpu::CommandEncoder,
+        substeps: u32,
+        iterations: u32,
+        polish: u32,
+    ) {
         for (source, dest) in [&self.particles, &self.links, &self.threads, &self.motor]
             .into_iter()
             .zip(&self.saved)
@@ -479,6 +691,16 @@ impl Bowl {
         });
         p.set_bind_group(0, &self.physics.group, &[]);
         let run = |pass: &mut wgpu::ComputePass<'a>, i, n| self.physics.dispatch(pass, i, n);
+        // Each partial reduction covers four particles per lane. Results
+        // live in the first scratch entry of each 256-particle tile.
+        let tile_lanes = self.len.div_ceil(256) * 64;
+        // Keep parcels and proxies in separate workgroups. Each proxy
+        // uses PROXY_LANES lanes to traverse its longer neighbor list.
+        let pair_lanes = self.cheese.next_multiple_of(64) + (self.len - self.cheese) * PROXY_LANES;
+        let relieve = |pass: &mut wgpu::ComputePass<'a>| {
+            run(pass, "blockedTiles", tile_lanes);
+            run(pass, "relieve", 1);
+        };
         let refresh = |pass: &mut wgpu::ComputePass<'a>| {
             run(pass, "clear", GRID);
             run(pass, "countBins", self.len);
@@ -486,30 +708,31 @@ impl Bowl {
             run(pass, "pack", self.len);
             run(pass, "neighbors", self.len);
         };
-        for _ in 0..self.config.substeps {
+        for _ in 0..substeps {
             run(&mut p, "drive", 1);
             run(&mut p, "predict", self.len);
-            run(&mut p, "relieve", 1);
+            relieve(&mut p);
             refresh(&mut p);
             run(&mut p, "history", self.cheese);
             run(&mut p, "extract", self.cheese * 3);
             run(&mut p, "debit", self.len);
-            for _ in 0..self.config.iterations {
+            for _ in 0..iterations {
                 refresh(&mut p);
                 run(&mut p, "density", self.len);
                 run(&mut p, "tension", self.cheese * 3);
-                run(&mut p, "solve", self.len);
+                run(&mut p, "solve", pair_lanes);
                 run(&mut p, "apply", self.len);
-                run(&mut p, "relieve", 1);
+                relieve(&mut p);
             }
-            for _ in 0..6 {
+            for _ in 0..polish {
                 refresh(&mut p);
-                run(&mut p, "contact", self.len);
+                run(&mut p, "contact", pair_lanes);
                 run(&mut p, "polish", self.len);
             }
             refresh(&mut p);
-            run(&mut p, "velocity", self.len);
+            run(&mut p, "velocity", pair_lanes);
             run(&mut p, "commit", self.len);
+            run(&mut p, "loadTiles", tile_lanes);
             run(&mut p, "reaction", 1);
         }
         // The optional reference pass can initialize from the previous
@@ -519,15 +742,48 @@ impl Bowl {
             if self.controls.get().coating != Coating::Hybrid {
                 run(&mut p, "coat", kernels * 64);
             }
-            run(&mut p, "wetKernel", kernels * 6);
+            run(&mut p, "wetKernel", kernels * 64);
         }
         p.set_bind_group(0, &self.recovery.group, &[]);
         self.recovery
             .dispatch(&mut p, "recover", (self.cheese * 3).max(self.len).max(1));
     }
     pub fn reconstruct(&self, e: &mut wgpu::CommandEncoder) {
-        e.clear_buffer(&self.field, 0, None);
-        e.clear_buffer(&self.args, 0, None);
+        let controls = self.controls.get();
+        let tick = self.frame.get().tick;
+        let mut interval = self.config.mesh_interval();
+        let delta = self.frame.get().delta;
+        if !delta.is_zero() {
+            interval = interval.min((8_000_000 / delta.as_nanos()) as u64);
+        }
+        let visible = |effect| controls.visuals.enabled(effect);
+        let refit = interval > 1
+            && visible(Effect::Refit)
+            && !controls.points
+            && !controls.thermal_view
+            && self.cheese > 0;
+        let settings = controls.mesh_settings();
+        // Budget for one more frame at the current draw cadence. Otherwise,
+        // drawing every six ticks with an eight-tick mesh lifetime alternates
+        // frozen shading with a twelve-tick jump in the surface normals.
+        let cached = self.mesh_tick.get().filter(|mesh| {
+            refit
+                && mesh.settings == settings
+                && tick >= mesh.updated
+                && (tick - mesh.built) + (tick - mesh.updated) <= interval
+        });
+        self.mesh_tick.set(refit.then_some(MeshTick {
+            built: cached.map_or(tick, |mesh| mesh.built),
+            updated: tick,
+            settings,
+        }));
+        let reuse = cached.is_some();
+        if !reuse {
+            // Lifted cheese needs the same motion moments and refit
+            // bindings with either pool renderer.
+            e.clear_buffer(&self.field, 0, None);
+            e.clear_buffer(&self.args, 0, Some(256));
+        }
         {
             let mut p = e.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("bowl reconstruction"),
@@ -535,22 +791,57 @@ impl Bowl {
             });
             p.set_bind_group(0, &self.surface.group, &[]);
             let mut run = |i, n| self.surface.dispatch(&mut p, i, n);
-            run("splat", self.len);
-            if self.cheese > 0 {
-                run("roots", self.cheese * 3 * 6);
-                run("filterSurface", FIELD);
-                run("cells", FIELD);
-                run("faces", FIELD);
+            if reuse {
+                run("moveKnots", self.cheese * 3);
+                run("refit", 65536);
+            } else {
+                run("splat", self.len);
+                if self.cheese > 0 {
+                    run("roots", self.cheese * 3 * 6);
+                    run("filterSurface", self.config.field_size());
+                    run("cells", self.config.field_size());
+                    if visible(Effect::Fluid) || visible(Effect::LooseDrops) {
+                        run("faces", self.config.field_size());
+                    }
+                }
+                // Web anchors come from the strand pass, even in a webs-only view.
+                // A bounded worker pool strides over the entire GPU list,
+                // including dense lifts, without a readback or draw limit.
+                let links = self.cheese * 3;
+                let workers = links.min(512) * 64;
+                if visible(Effect::Strands) || visible(Effect::Webs) {
+                    run("selectPulls", links);
+                    run("filaments", workers);
+                }
+                if visible(Effect::Webs) {
+                    run("selectWebs", links);
+                    run("webs", workers);
+                }
+                if refit {
+                    run("saveMesh", 65536);
+                }
             }
-            run("solids", 128 * 27);
-            // Each link owns one workgroup of cross sections.
-            run("filaments", self.cheese * 3 * 64);
-            run("webs", self.cheese * 3 * 64);
-            p.set_bind_group(0, &self.corn.group, &[]);
-            self.corn
-                .dispatch(&mut p, "kernels", (self.len - self.cheese) / 2 * 64);
+            run("finishDraw", 1);
+            if visible(Effect::Spoon) {
+                self.spoon.pose(&mut p);
+            }
+            if visible(Effect::Kernels) {
+                p.set_bind_group(0, &self.corn.group, &[]);
+                self.corn
+                    .dispatch(&mut p, "kernels", (self.len - self.cheese) / 2 * 64);
+            }
         }
     }
+    fn kernel_draw(&self) -> Option<culling::KernelDraw<'_>> {
+        let visuals = self.controls.get().visuals;
+        (self.len > self.cheese && visuals.enabled(Effect::Kernels)).then(|| {
+            self.kernels.draw(
+                (self.config.mobile || self.config.hz == 1000)
+                    && visuals.enabled(Effect::CoarseKernels),
+            )
+        })
+    }
+
     pub fn draw(
         &self,
         q: &Queue,
@@ -563,6 +854,8 @@ impl Bowl {
         let screen = self.cheese != 0
             && self.len > self.cheese
             && u.show_coating
+            && u.visuals.enabled(Effect::Kernels)
+            && u.visuals.enabled(Effect::ContactFilm)
             && !u.thermal_view
             && !u.points
             && u.wetting > 0.
@@ -571,13 +864,25 @@ impl Bowl {
             .temporal
             .as_ref()
             .filter(|_| u.temporal && !u.points && !u.thermal_view);
+        let bulk = self.screen_surface();
+        if let Some(surface) = bulk {
+            surface.project(q, e, settings, self.frame.get(), u);
+        }
         r.draw_indirect(
             q,
             e,
             filter.map_or(target, |f| &f.scene),
             settings,
-            (&self.vertices, &self.args),
-            if screen { u.wetting } else { 0. },
+            BowlDraw {
+                bulk,
+                kernels: self.kernel_draw(),
+                spoon: u.visuals.enabled(Effect::Spoon).then_some(&self.spoon),
+                skillet: Some(&self.skillet),
+                vertices: &self.vertices,
+                args: &self.args,
+                wetting: if screen { u.wetting } else { 0. },
+                visuals: u.visuals,
+            },
         );
         if let Some(filter) = filter {
             filter.resolve(q, e, target, settings, self.frame.get(), u);
@@ -585,22 +890,52 @@ impl Bowl {
     }
     /// Small async copy for the live UI. No parcel readback or device wait.
     pub fn telemetry(&self, d: &Device, q: &Queue) -> std::sync::mpsc::Receiver<[f32; 32]> {
+        self.map_telemetry(d, q, |sample| sample.motor)
+    }
+
+    pub fn render_telemetry(
+        &self,
+        d: &Device,
+        q: &Queue,
+    ) -> std::sync::mpsc::Receiver<BowlTelemetry> {
+        self.map_telemetry(d, q, std::convert::identity)
+    }
+
+    fn map_telemetry<T: Send + 'static>(
+        &self,
+        d: &Device,
+        q: &Queue,
+        convert: fn(BowlTelemetry) -> T,
+    ) -> std::sync::mpsc::Receiver<T> {
+        let draw = self
+            .kernel_draw()
+            .filter(|_| self.controls.get().visuals.enabled(Effect::KernelCulling))
+            .map(|k| (k.per_kernel, (self.len - self.cheese) / 2));
         let staging = std::sync::Arc::new(d.create_buffer(&wgpu::BufferDescriptor {
             label: Some("bowl telemetry"),
-            size: 128,
+            size: 132,
             usage: Usage::COPY_DST | Usage::MAP_READ,
             mapped_at_creation: false,
         }));
         let mut e = d.create_command_encoder(&Default::default());
         e.copy_buffer_to_buffer(&self.motor, 0, &staging, 0, 128);
+        if draw.is_some() {
+            e.copy_buffer_to_buffer(&self.kernels.visible, 0, &staging, 128, 4);
+        }
         q.submit(Some(e.finish()));
         let (tx, rx) = std::sync::mpsc::channel();
         let buffer = staging.clone();
         staging.slice(..).map_async(wgpu::MapMode::Read, move |ok| {
             if ok.is_ok() {
-                let _ = tx.send(bytemuck::pod_read_unaligned(
-                    &buffer.slice(..).get_mapped_range(),
-                ));
+                let bytes = buffer.slice(..).get_mapped_range();
+                let culled = draw.map(|(stride, total)| {
+                    let count = u32::from_ne_bytes(bytes[128..132].try_into().unwrap());
+                    total.saturating_sub(count / stride)
+                });
+                let _ = tx.send(convert(BowlTelemetry {
+                    motor: bytemuck::pod_read_unaligned(&bytes[..128]),
+                    culled,
+                }));
             }
         });
         rx
@@ -610,7 +945,8 @@ impl Bowl {
         let state = crate::read_buffer(d, q, &self.motor, 128)?;
         let draw = crate::read_buffer(d, q, &self.args, 20)?;
         anyhow::ensure!(
-            u32::from_ne_bytes(draw[0..4].try_into()?) as u64 <= MAX_VERTICES
+            u32::from_ne_bytes(draw[0..4].try_into()?) as u64
+                <= self.vertices.size() / BOWL_VERTEX_BYTES
                 && draw[16..20] == [0; 4],
             "surface overflow"
         );

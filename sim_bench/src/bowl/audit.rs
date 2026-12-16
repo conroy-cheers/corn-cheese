@@ -1,4 +1,4 @@
-use sim_core::bowl::{Particle, Pose};
+use sim_core::bowl::{LIP_REACH, LIP_WIDTH, Particle, Pose, SKILLET_RIM};
 // Distance to the finite spoon shell and handle, in the spoon frame.
 // Use the vertical residual as a scalar unknown for the unconstrained
 // closest point. If outside the ellipse, minimize along its rim instead.
@@ -79,16 +79,25 @@ pub(super) fn supported(p: &[Particle], cheese: usize, pose: Pose, spacing: f32)
     result
 }
 
-// Distance to the ceramic mid-surface in a radial cross section. Both
+// Distance to the skillet mid-surface in a radial cross section. Both
 // flat base and quarter-circle meet a 4 mm thick wall with a round rim.
-fn ceramic_distance(x: glam::Vec3) -> f32 {
+fn skillet_distance(x: glam::Vec3) -> f32 {
     let r = x.truncate().length();
     let d = if r < 0.053 {
         (x.z + 0.002).abs()
     } else if x.z <= 0.017 {
         ((r - 0.053).hypot(x.z - 0.017) - 0.019).abs()
     } else {
-        (r - 0.072).hypot((x.z - 0.033).max(0.))
+        let lip = LIP_REACH * (1. - (x.x / (r * LIP_WIDTH)).powi(2)).max(0.).powi(3);
+        let cap = SKILLET_RIM - 0.002;
+        if x.z >= cap {
+            (r - r.clamp(0.072, 0.072 + lip)).hypot(x.z - cap)
+        } else if r > 0.072 {
+            let t = ((x.z - 0.016) / (cap - 0.016)).clamp(0., 1.);
+            r - 0.072 - lip * t * t * (3. - 2. * t)
+        } else {
+            0.072 - r
+        }
     };
     d - 0.002
 }
@@ -99,8 +108,8 @@ fn ceramic_distance(x: glam::Vec3) -> f32 {
 pub(super) struct Residuals {
     pub spoon: f32,
     pub spoon_max: f32,
-    pub ceramic: f32,
-    pub ceramic_max: f32,
+    pub skillet: f32,
+    pub skillet_max: f32,
     pub p99: f32,
     pub max: f32,
     pub corn: f32,
@@ -134,10 +143,10 @@ impl Residuals {
                 tool.push(gap);
                 self.spoon_max = self.spoon_max.max(gap);
             }
-            let gap = f.position[3] - ceramic_distance(f.pos());
+            let gap = f.position[3] - skillet_distance(f.pos());
             if gap > 0. {
                 wall.push(gap);
-                self.ceramic_max = self.ceramic_max.max(gap);
+                self.skillet_max = self.skillet_max.max(gap);
             }
             let [x, y, z] = ((f.pos() / 0.009).floor().as_ivec3() + glam::ivec3(16, 16, 3))
                 .clamp(glam::IVec3::ONE, glam::ivec3(30, 30, 26))
@@ -180,7 +189,7 @@ impl Residuals {
             head[bin] = i;
         }
         self.spoon = self.spoon.max(percentile(&mut tool, 99));
-        self.ceramic = self.ceramic.max(percentile(&mut wall, 99));
+        self.skillet = self.skillet.max(percentile(&mut wall, 99));
         self.corn = self.corn.max(percentile(&mut solid, 99));
         self.mixed = self.mixed.max(percentile(&mut mixed, 99));
         mixed.extend(solid);
@@ -235,7 +244,7 @@ mod tests {
     }
 
     #[test]
-    fn finite_spoon_and_ceramic_distances() {
+    fn finite_spoon_and_skillet_distances() {
         use glam::vec3;
         for (x, expected) in [
             (vec3(0., 0., 0.003), 0.00235),
@@ -247,9 +256,10 @@ mod tests {
         for x in [
             vec3(0., 0., 0.002),
             vec3(0.068, 0., 0.017),
-            vec3(0.072, 0., 0.037),
+            vec3(0.072, 0., SKILLET_RIM + 0.002),
+            vec3(0., -0.076, SKILLET_RIM + 0.002),
         ] {
-            assert!((ceramic_distance(x) - 0.002).abs() < 1e-7);
+            assert!((skillet_distance(x) - 0.002).abs() < 1e-7);
         }
     }
 

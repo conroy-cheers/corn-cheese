@@ -1,5 +1,9 @@
 //! Camera-independent physical geometry. No bonds or proximity-generated bridges.
 use super::{Simulation, contact::Spoon, mesh::Dimension};
+use crate::bowl::{
+    Effect, Visuals,
+    culling::{KernelDraw, Visibility},
+};
 use bytemuck::{Pod, Zeroable};
 use glam::{DVec3, Mat4, Vec3, Vec4};
 use wgpu::util::DeviceExt;
@@ -65,6 +69,41 @@ struct Uniform {
     camera: [[f32; 4]; 4],
     light: [[f32; 4]; 4],
     eye: [f32; 4],
+    disabled: [u32; 4],
+    corn: [u32; 4],
+    reveal: Reveal,
+}
+
+// Linear-light material weights. Ease in perceptual space so bright surfaces
+// don't jump out of black at the start of each overlapping dissolve.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct Reveal {
+    cork: f32,
+    iron: f32,
+    corn: f32,
+    cheese: f32,
+    spoon: f32,
+    table: f32,
+    _padding: [f32; 2],
+}
+
+impl Reveal {
+    fn at(seconds: f32) -> Self {
+        let fade = |start: f32, end: f32| {
+            let t = ((seconds - start) / (end - start)).clamp(0_f32, 1.);
+            (t * t * (3. - 2. * t)).powi(2)
+        };
+        Self {
+            cork: fade(0.3, 1.55),
+            iron: fade(0.95, 2.3),
+            corn: fade(1.65, 2.95),
+            cheese: fade(2.3, 3.8),
+            spoon: fade(3.05, 4.4),
+            table: fade(3.6, 5.),
+            _padding: [0.; 2],
+        }
+    }
 }
 fn triangle(out: &mut Vec<Vertex>, p: [DVec3; 3], color: [f32; 4]) {
     let normal = (p[1] - p[0])
@@ -341,10 +380,13 @@ struct ContactPass {
     group: wgpu::BindGroup,
 }
 pub struct Renderer {
+    reveal: Reveal,
     contacts: Option<ContactPass>,
+    visibility: Option<Visibility>,
     pub(crate) temporal: Option<crate::bowl::temporal::Resolve>,
     pipeline: wgpu::RenderPipeline,
     shadow_pipeline: wgpu::RenderPipeline,
+    particle_shadow: Option<wgpu::RenderPipeline>,
     uniform: wgpu::Buffer,
     group: wgpu::BindGroup,
     shadow_group: wgpu::BindGroup,
@@ -354,14 +396,103 @@ pub struct Renderer {
     vertices: wgpu::Buffer,
     capacity: u64,
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BowlQuality {
+    Multisample,
+    SingleSample,
+    Fast,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BowlSampling {
+    pub msaa: bool,
+    pub contact_msaa: bool,
+    pub fast: bool,
+}
+
+impl From<BowlQuality> for BowlSampling {
+    fn from(quality: BowlQuality) -> Self {
+        Self {
+            msaa: quality == BowlQuality::Multisample,
+            contact_msaa: true,
+            fast: quality == BowlQuality::Fast,
+        }
+    }
+}
+
+impl BowlSampling {
+    /// The extra depth prepass pays off most on close single-sample views.
+    /// Keep this a launch default so toggling MSAA can isolate just MSAA.
+    pub fn initial_visuals(self) -> Visuals {
+        let mut visuals = Visuals::default();
+        visuals.set(Effect::KernelCulling, !self.msaa);
+        visuals
+    }
+
+    pub fn supported(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+        let supports = |f: wgpu::TextureFormat| {
+            let flags = f.guaranteed_format_features(device.features()).flags;
+            flags.sample_count_supported(4)
+                && flags.contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE)
+        };
+        Self {
+            msaa: supports(format),
+            contact_msaa: supports(wgpu::TextureFormat::Rgba16Float),
+            fast: true,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct BowlDraw<'a> {
+    pub bulk: Option<&'a crate::bowl::screen::Surface>,
+    pub kernels: Option<KernelDraw<'a>>,
+    pub spoon: Option<&'a crate::bowl::spoon::Spoon>,
+    pub skillet: Option<&'a crate::bowl::skillet::Skillet>,
+    pub vertices: &'a wgpu::Buffer,
+    pub args: &'a wgpu::Buffer,
+    pub wetting: f32,
+    pub visuals: Visuals,
+}
+
+impl<'a> BowlDraw<'a> {
+    fn geometry(self, pass: &mut wgpu::RenderPass<'a>) {
+        pass.set_vertex_buffer(0, self.vertices.slice(..));
+        pass.draw_indirect(self.args, 0);
+        if let Some(skillet) = self.skillet {
+            skillet.render(pass, self.visuals);
+        }
+        if let Some(spoon) = self.spoon {
+            spoon.render(pass);
+        }
+    }
+}
+
+impl BowlQuality {
+    pub fn for_rate(hz: u32, single_sample: bool) -> Self {
+        if hz == 1000 {
+            Self::Fast
+        } else if single_sample {
+            Self::SingleSample
+        } else {
+            Self::Multisample
+        }
+    }
+}
+
 impl Renderer {
+    /// Opt in to the skillet opening animation. Offscreen draws default to full color.
+    pub fn set_intro_time(&mut self, seconds: f32) {
+        self.reveal = Reveal::at(seconds);
+    }
+
     pub fn new(
         device: &wgpu::Device,
         width: u32,
         height: u32,
         format: wgpu::TextureFormat,
     ) -> Self {
-        Self::with_lighting(device, width, height, format, false)
+        Self::with_lighting(device, width, height, format, None)
     }
     pub fn bowl(
         device: &wgpu::Device,
@@ -369,28 +500,39 @@ impl Renderer {
         height: u32,
         format: wgpu::TextureFormat,
     ) -> Self {
-        Self::with_lighting(device, width, height, format, true)
+        Self::bowl_with_quality(device, width, height, format, BowlQuality::Multisample)
+    }
+
+    /// Select coverage sampling for color, depth and motion together.
+    /// The lower-resolution contact mask keeps its own coverage samples.
+    pub fn bowl_with_quality(
+        device: &wgpu::Device,
+        width: u32,
+        height: u32,
+        format: wgpu::TextureFormat,
+        quality: impl Into<BowlSampling>,
+    ) -> Self {
+        Self::with_lighting(device, width, height, format, Some(quality.into()))
     }
     fn with_lighting(
         device: &wgpu::Device,
         width: u32,
         height: u32,
         format: wgpu::TextureFormat,
-        bowl: bool,
+        quality: Option<BowlSampling>,
     ) -> Self {
+        let bowl = quality.is_some();
+        let supported = BowlSampling::supported(device, format);
+        let fast = quality.is_some_and(|q| q.fast);
         let uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("continuum camera"),
-            size: 144,
+            size: size_of::<Uniform>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         // Subpixel strands need coverage samples. Keep the shadow map and
         // continuum path single-sampled and resolve before the UI pass.
-        let flags = format.guaranteed_format_features(device.features()).flags;
-        let samples = if bowl
-            && flags.sample_count_supported(4)
-            && flags.contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE)
-        {
+        let samples = if supported.msaa && quality.is_some_and(|q| q.msaa) {
             4
         } else {
             1
@@ -520,15 +662,21 @@ impl Renderer {
             label: Some("physical cheese surface"),
             source: wgpu::ShaderSource::Wgsl(
                 if bowl {
-                    concat!(
+                    format!(
+                        "const FAST = {fast};\nconst TARGET_HEIGHT = {height}.;\nconst SHEET_SIDE = {}u;\n{}\n{}\n{}\n{}",
+                        crate::bowl::screen::SIDE,
                         include_str!("surface.wgsl"),
-                        "\n",
+                        crate::bowl::visuals::WGSL,
                         include_str!("../bowl/coating.wgsl"),
-                        "\n",
-                        include_str!("../bowl/lighting.wgsl")
+                        concat!(
+                            include_str!("../bowl/wire.wgsl"),
+                            include_str!("../bowl/lighting.wgsl"),
+                            "\n",
+                            include_str!("../bowl/cast_iron.wgsl")
+                        )
                     )
                 } else {
-                    include_str!("surface.wgsl")
+                    include_str!("surface.wgsl").to_owned()
                 }
                 .into(),
             ),
@@ -567,6 +715,11 @@ impl Renderer {
                 ],
             })
         });
+        let sphere_layout = wgpu::VertexBufferLayout {
+            array_stride: size_of::<[f32; 4]>() as u64,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &wgpu::vertex_attr_array![0=>Float32x4],
+        };
         let make = |entry,
                     layouts: &[&wgpu::BindGroupLayout],
                     fragment: Option<&str>,
@@ -576,7 +729,9 @@ impl Renderer {
                 Some(format.into()),
                 Some(crate::bowl::temporal::MOTION_FORMAT.into()),
             ];
-            let targets = if fragment == Some("bowl_light") {
+            let targets = if entry == "sphereShadow" {
+                &targets[..0]
+            } else if fragment == Some("bowl_light") {
                 &targets[..]
             } else {
                 &targets[..1]
@@ -593,7 +748,11 @@ impl Renderer {
                 vertex: wgpu::VertexState {
                     module: &shader,
                     entry_point: entry,
-                    buffers: std::slice::from_ref(&vertex_layout),
+                    buffers: std::slice::from_ref(if entry == "sphereShadow" {
+                        &sphere_layout
+                    } else {
+                        &vertex_layout
+                    }),
                 },
                 fragment: fragment.map(|entry_point| wgpu::FragmentState {
                     module: &shader,
@@ -609,7 +768,7 @@ impl Renderer {
                     depth_write_enabled: true,
                     depth_compare: wgpu::CompareFunction::LessEqual,
                     stencil: Default::default(),
-                    bias: if fragment.is_some() {
+                    bias: if entry != "shadow_vertex" {
                         Default::default()
                     } else {
                         wgpu::DepthBiasState {
@@ -637,6 +796,16 @@ impl Renderer {
         } else {
             make("vertex", &[&layout], Some("fragment"), format, samples)
         };
+        let visibility = bowl.then(|| {
+            Visibility::new(
+                device,
+                [width, height],
+                samples,
+                &uniform,
+                &depth,
+                make("movingVertex", &[&sl], None, format, samples),
+            )
+        });
         let shadow_pipeline = make("shadow_vertex", &[&sl], None, format, 1);
         let contacts = contact_layout.map(|layout| {
             let format = wgpu::TextureFormat::Rgba16Float;
@@ -644,10 +813,7 @@ impl Renderer {
             // before filtering this lower-frequency field in the corn shader.
             let width = width.div_ceil(3);
             let height = height.div_ceil(3);
-            let flags = format.guaranteed_format_features(device.features()).flags;
-            let count = if flags.sample_count_supported(4)
-                && flags.contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE)
-            {
+            let count = if supported.contact_msaa && quality.is_some_and(|q| q.contact_msaa) {
                 4
             } else {
                 1
@@ -704,10 +870,14 @@ impl Renderer {
             mapped_at_creation: false,
         });
         Self {
+            reveal: Reveal::at(5.),
             contacts,
+            visibility,
             temporal,
             pipeline,
             shadow_pipeline,
+            particle_shadow: bowl
+                .then(|| make("sphereShadow", &[&sl], Some("sphereDepth"), format, 1)),
             uniform,
             group,
             shadow_group,
@@ -748,17 +918,9 @@ impl Renderer {
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
         settings: RenderSettings,
-        buffers: (&wgpu::Buffer, &wgpu::Buffer),
-        screen_coating: f32,
+        scene: BowlDraw<'_>,
     ) {
-        self.draw(
-            queue,
-            encoder,
-            target,
-            settings,
-            Some((buffers.0, buffers.1, screen_coating)),
-            0,
-        );
+        self.draw(queue, encoder, target, settings, Some(scene), 0);
     }
     fn draw(
         &self,
@@ -766,12 +928,15 @@ impl Renderer {
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
         settings: RenderSettings,
-        indirect: Option<(&wgpu::Buffer, &wgpu::Buffer, f32)>,
+        indirect: Option<BowlDraw<'_>>,
         count: u32,
     ) {
         let RenderSettings { camera, aspect, .. } = settings;
         // The spare camera component carries the corn wetting strength.
-        let wetting = indirect.map_or(0., |(_, _, strength)| strength);
+        let wetting = indirect.map_or(0., |scene| scene.wetting);
+        let visuals = indirect.map_or_else(Visuals::default, |scene| scene.visuals);
+        let kernels = indirect.and_then(|scene| scene.kernels);
+        let bulk = indirect.and_then(|scene| scene.bulk);
         let light = Mat4::orthographic_rh(-0.23, 0.23, -0.23, 0.23, 0.01, 1.5)
             * Mat4::look_at_rh(Vec3::new(-0.3, -0.2, 0.6), Vec3::ZERO, Vec3::Y);
         queue.write_buffer(
@@ -781,9 +946,12 @@ impl Renderer {
                 camera: camera.matrix(aspect).to_cols_array_2d(),
                 light: light.to_cols_array_2d(),
                 eye: Vec4::from((camera.eye(), wetting)).to_array(),
+                disabled: visuals.uniform(),
+                reveal: self.reveal,
+                corn: kernels.map_or([0; 4], KernelDraw::params),
             }),
         );
-        {
+        if visuals.enabled(Effect::Shadows) && visuals.enabled(Effect::Lighting) {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("physical shadows"),
                 color_attachments: &[],
@@ -800,15 +968,21 @@ impl Renderer {
             });
             pass.set_pipeline(&self.shadow_pipeline);
             pass.set_bind_group(0, &self.shadow_group, &[]);
-            if let Some((v, args, _)) = indirect {
-                pass.set_vertex_buffer(0, v.slice(..));
-                pass.draw_indirect(args, 0);
+            if let Some(scene) = indirect {
+                scene.geometry(&mut pass);
+                if let Some(mesh) = kernels {
+                    mesh.render(&mut pass, false);
+                }
+                if let (Some(bulk), Some(shadow)) = (bulk, &self.particle_shadow) {
+                    pass.set_pipeline(shadow);
+                    bulk.shadows(&mut pass);
+                }
             } else {
                 pass.set_vertex_buffer(0, self.vertices.slice(..));
                 pass.draw(0..count, 0..1);
             }
         }
-        if let (Some(contact), Some((v, args, _))) = (&self.contacts, indirect)
+        if let (Some(contact), Some(scene)) = (&self.contacts, indirect)
             && wetting > 0.
         {
             // Rasterize all occluders with this camera, also on paused redraws.
@@ -839,17 +1013,56 @@ impl Renderer {
             });
             pass.set_pipeline(&contact.pipeline);
             pass.set_bind_group(0, &self.shadow_group, &[]);
-            pass.set_vertex_buffer(0, v.slice(..));
-            pass.draw_indirect(args, 0);
+            scene.geometry(&mut pass);
+            if let Some(sheet) = bulk {
+                sheet.render(&mut pass);
+            }
+            if let Some(mesh) = kernels {
+                mesh.render(&mut pass, false);
+            }
         }
+
+        let cull = if visuals.enabled(Effect::KernelCulling)
+            && let (Some(test), Some(scene), Some(mesh)) = (&self.visibility, indirect, kernels)
+        {
+            // The camera depth and color draws use identical clip positions,
+            // including the optional minimum width of thin strands.
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("camera occluders"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.depth,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            pass.set_pipeline(&test.depth_pipeline);
+            pass.set_bind_group(0, &self.shadow_group, &[]);
+            scene.geometry(&mut pass);
+            if let Some(sheet) = bulk {
+                sheet.render(&mut pass);
+            }
+            mesh.render(&mut pass, false);
+            drop(pass);
+            test.cull(encoder, mesh);
+            true
+        } else {
+            false
+        };
+        let background = f64::from(self.reveal.table);
         let color = Some(wgpu::RenderPassColorAttachment {
             view: self.multisampled.as_ref().unwrap_or(target),
             resolve_target: self.multisampled.as_ref().map(|_| target),
             ops: wgpu::Operations {
                 load: wgpu::LoadOp::Clear(wgpu::Color {
-                    r: 0.018,
-                    g: 0.025,
-                    b: 0.032,
+                    r: 0.018 * background,
+                    g: 0.025 * background,
+                    b: 0.032 * background,
                     a: 1.,
                 }),
                 store: if self.multisampled.is_some() {
@@ -883,7 +1096,11 @@ impl Renderer {
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: &self.depth,
                 depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(1.),
+                    load: if cull {
+                        wgpu::LoadOp::Load
+                    } else {
+                        wgpu::LoadOp::Clear(1.)
+                    },
                     store: wgpu::StoreOp::Store,
                 }),
                 stencil_ops: None,
@@ -896,9 +1113,14 @@ impl Renderer {
         if let Some(contact) = &self.contacts {
             pass.set_bind_group(1, &contact.group, &[]);
         }
-        if let Some((v, args, _)) = indirect {
-            pass.set_vertex_buffer(0, v.slice(..));
-            pass.draw_indirect(args, 0);
+        if let Some(scene) = indirect {
+            scene.geometry(&mut pass);
+            if let Some(sheet) = bulk {
+                sheet.render(&mut pass);
+            }
+            if let Some(mesh) = kernels {
+                mesh.render(&mut pass, cull);
+            }
         } else {
             pass.set_vertex_buffer(0, self.vertices.slice(..));
             pass.draw(0..count, 0..1);

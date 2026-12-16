@@ -1,0 +1,4 @@
+# Keep Cargo's native binaries compatible with NixOS graphics drivers.
+# An explicit target runner (e.g. a debugger) takes precedence over cfg.
+[target.'cfg(all(target_arch = "x86_64", target_os = "linux", target_env = "gnu"))']
+runner = ["./scripts/host-glibc", "--auto"]

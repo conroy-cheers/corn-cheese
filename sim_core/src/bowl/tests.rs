@@ -15,12 +15,32 @@ fn ingredients_and_shape_do_not_depend_on_rendering() {
         });
         assert_eq!(p.len() - m as usize, 800);
         assert!((m as f32 * spacing.powi(3) - 0.00015).abs() <= spacing.powi(3) * 0.51);
-        for pair in p[m as usize..].chunks_exact(2) {
+        for pair in p[m as usize..].as_chunks::<2>().0 {
             assert!((pair[0].pos().distance(pair[1].pos()) - 0.0031).abs() < 1e-7);
         }
     }
     assert_eq!(n, 5556);
 }
+#[test]
+fn spacing_changes_preserve_the_clock_and_restore_the_original_solver() {
+    for hz in [60, 400, 1000] {
+        let base = Config::for_hz(hz).unwrap();
+        let fine = base.with_spacing(0.002);
+        assert!(fine.valid());
+        assert_eq!(fine.hz, hz);
+        assert_eq!(seed(fine).1, 18750);
+        if hz == 60 {
+            assert!(fine.substeps > base.substeps);
+        } else {
+            assert_eq!(fine.substeps, base.substeps);
+            assert_eq!(fine.iterations, base.iterations);
+        }
+        let restored = fine.with_spacing(0.003);
+        assert_eq!(restored.substeps, base.substeps);
+        assert_eq!(restored.iterations, base.iterations);
+    }
+}
+
 #[test]
 fn tilted_spoon_payload_and_camera_pick() {
     let pose = Pose {
@@ -54,6 +74,27 @@ fn replay_is_fixed_clock_and_rejects_corruption() {
     save_trace(&name, &poses).unwrap();
     assert!(save_trace(&name, &poses).is_err());
     assert_eq!(load_trace(&name).unwrap(), poses);
+    assert!(load_trace_at(&name, 400).is_err());
+    std::fs::remove_file(&name).unwrap();
+    for hz in [400, 1000] {
+        save_trace_at(&name, &poses, hz).unwrap();
+        assert_eq!(load_trace_at(&name, hz).unwrap(), poses);
+        assert!(load_trace(&name).is_err());
+        std::fs::remove_file(&name).unwrap();
+    }
+    let samples = [false, true, false].map(|direct_xy| TraceSample {
+        grip: None,
+        pose: Pose::default(),
+        direct_xy,
+    });
+    save_input_trace_at(&name, &samples, 400).unwrap();
+    assert_eq!(load_input_trace_at(&name, 400).unwrap(), samples);
+    assert_eq!(load_trace_at(&name, 400).unwrap(), [Pose::default(); 3]);
+    let csv = std::fs::read_to_string(&name).unwrap();
+    assert!(csv.lines().next().unwrap().ends_with(",direct_xy"));
+    std::fs::write(&name, csv.replace(",direct_xy", ",direct_hover")).unwrap();
+    assert_eq!(load_input_trace_at(&name, 400).unwrap(), samples);
+    std::fs::remove_file(&name).unwrap();
     for bad in ["1,0,0,0,0,0", "0,0,NaN,0,0,0"] {
         std::fs::write(
             &name,
@@ -64,12 +105,97 @@ fn replay_is_fixed_clock_and_rejects_corruption() {
     }
     std::fs::remove_file(name).unwrap();
 }
+#[test]
+fn frame_trace_preserves_timing_independent_of_the_bench_preset() {
+    let path = std::env::temp_dir().join(format!("corncheese-frames-{}.csv", std::process::id()));
+    let samples = [675_358, 8_300_000, 16_665_322, 30_000_000].map(|ns| {
+        (
+            TraceSample {
+                grip: (ns > 1_000_000).then_some(GripRay {
+                    origin: glam::Vec2::new(0.02, -0.01),
+                    slope: glam::Vec2::Y,
+                }),
+                pose: Pose::default(),
+                direct_xy: true,
+            },
+            Duration::from_nanos(ns),
+        )
+    });
+    save_frame_trace(&path, &samples).unwrap();
+    for hz in [60, 1000] {
+        assert_eq!(
+            load_replay(&path, hz).unwrap(),
+            samples.map(|(s, dt)| (s, Some(dt)))
+        );
+    }
+    let csv = std::fs::read_to_string(&path).unwrap();
+    std::fs::write(&path, csv.replace(",675358", ",0")).unwrap();
+    assert!(load_replay(&path, 60).is_err());
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+#[ignore = "native GPU"]
+fn frame_steps_keep_the_motor_clock_and_motion_history_in_sync() {
+    let (_, d, q) = pollster::block_on(crate::headless_device()).unwrap();
+    for (hz, spacing) in [(60, 0.003), (1000, 0.002)] {
+        let mut sim = Bowl::new(&d, Config::for_hz(hz).unwrap().with_spacing(spacing));
+        let mut expected = Duration::ZERO;
+        let mut steps = 0;
+        for (i, us) in [16_667, 8_100, 645, 33_000, 1_200, 16_670, 3_100, 520]
+            .into_iter()
+            .enumerate()
+        {
+            if i == 4 {
+                sim.set_screen_fluid(&d, &q, true);
+            }
+            let dt = Duration::from_micros(us);
+            let mut e = d.create_command_encoder(&Default::default());
+            let u = Controls {
+                direct_xy: true,
+                ..Default::default()
+            };
+            steps += sim.advance_frame(&q, &mut e, u, dt);
+            sim.reconstruct(&mut e);
+            q.submit(Some(e.finish()));
+            let (_, m) = sim.read(&d, &q).unwrap();
+            expected += dt;
+            assert_eq!(m[27].to_bits(), 0);
+            assert_eq!(m[21], steps as f32);
+            assert!((m[20] - expected.as_secs_f32()).abs() < 1e-6);
+            assert_eq!(sim.frame.get().tick, i as u64 + 1);
+            assert_eq!(sim.frame.get().elapsed, expected);
+        }
+        sim.reset(&q);
+        assert_eq!(sim.frame.get().elapsed, Duration::ZERO);
+    }
+}
+
+#[test]
+fn fast_ticks_advance_the_requested_interval_with_the_same_ingredients() {
+    for (hz, seconds) in [(400, 0.0025), (1000, 0.001)] {
+        let fast = Config::for_hz(hz).unwrap();
+        assert_eq!(seed(fast), seed(Config::default()));
+        assert!(fast.valid());
+        assert!(
+            !Config {
+                substeps: 2,
+                ..fast
+            }
+            .valid()
+        );
+        assert!(Config::for_hz(120).is_err());
+        let params = Params::new(fast, 0, 0, Controls::default());
+        assert_eq!(params.settings[2] * fast.substeps as f32, seconds);
+    }
+}
+
 fn advance(sim: &Bowl, d: &Device, q: &Queue, start: u32, end: u32, scene: &str) {
     for i in start..end {
         sim.controls(
             q,
             Controls {
-                pose: trace(scene, i as f32 / 60.),
+                pose: trace(scene, i as f32 / sim.config.hz as f32),
                 ..Default::default()
             },
         );
@@ -79,6 +205,58 @@ fn advance(sim: &Bowl, d: &Device, q: &Queue, start: u32, end: u32, scene: &str)
     }
     d.poll(wgpu::Maintain::Wait);
 }
+#[test]
+#[ignore = "native GPU"]
+fn direct_xy_reaches_the_cursor_in_one_tick_without_lateral_momentum() {
+    let (_, d, q) = pollster::block_on(crate::headless_device()).unwrap();
+    let sim = Bowl::new(&d, Config::for_hz(400).unwrap());
+    for (x, direct_xy) in [(0.05, true), (-0.05, true), (-0.05, false), (0.05, false)] {
+        let mut input = Controls {
+            direct_xy,
+            ..Default::default()
+        };
+        input.pose.center.x = x;
+        sim.controls(&q, input);
+        let mut e = d.create_command_encoder(&Default::default());
+        sim.tick(&mut e);
+        q.submit(Some(e.finish()));
+        let (_, motor) = sim.read(&d, &q).unwrap();
+        if direct_xy || x < 0. {
+            assert!((motor[0] - x).abs() < 1e-6);
+            assert!(motor[8].abs() < 0.001);
+        } else {
+            // The regular spring still limits manual motion.
+            assert!(motor[0] < -0.049);
+        }
+    }
+
+    // Drive through food and reverse direction below the surface. Even
+    // contact relief must leave XY prescribed, while Z yields to the load.
+    let mut input = Controls {
+        direct_xy: true,
+        ..Default::default()
+    };
+    input.pose.center = Vec3::new(0., 0., 0.004);
+    let step = |controls| {
+        sim.controls(&q, controls);
+        let mut e = d.create_command_encoder(&Default::default());
+        sim.tick(&mut e);
+        q.submit(Some(e.finish()));
+    };
+    for _ in 0..200 {
+        step(input);
+    }
+    for x in [0.022, -0.025, 0.031, -0.018] {
+        input.pose.center.x = x;
+        step(input);
+        let (_, motor) = sim.read(&d, &q).unwrap();
+        assert!(motor[2] < 0.03);
+        assert_eq!(&motor[..2], &[x, 0.]);
+        assert_eq!(&motor[8..10], &[0., 0.]);
+        assert_eq!(motor[27].to_bits(), 0);
+    }
+}
+
 #[test]
 #[ignore = "native GPU"]
 fn strand_extraction_thinning_and_rupture() {
@@ -97,7 +275,9 @@ fn strand_extraction_thinning_and_rupture() {
     let radii = || {
         let b = crate::read_buffer(&d, &q, &s.threads, s.threads.size()).unwrap();
         bytemuck::cast_slice::<u8, f32>(&b)
-            .chunks_exact(40)
+            .as_chunks::<40>()
+            .0
+            .iter()
             .map(|thread| thread[3])
             .fold(0f32, f32::max)
     };
@@ -112,26 +292,343 @@ fn strand_extraction_thinning_and_rupture() {
 }
 #[test]
 #[ignore = "native GPU"]
+fn crossing_the_fillet_center_does_not_hit_an_interior_wall() {
+    let (_, d, q) = pollster::block_on(crate::headless_device()).unwrap();
+    let s = Bowl::new(&d, Config::default());
+    // Above the fillet, the actual wall is at 70 mm. Sweep the floats
+    // immediately around the 53 mm center of curvature in open space.
+    let parcels = (0..32)
+        .map(|i| {
+            let r = f32::from_bits(0.053f32.to_bits() - 4 + i);
+            Particle::new(Vec3::new(r, 0., 0.020), 0.00135)
+        })
+        .collect::<Vec<_>>();
+    q.write_buffer(&s.particles, 0, bytemuck::cast_slice(&parcels));
+    let mut e = d.create_command_encoder(&Default::default());
+    {
+        let mut pass = e.begin_compute_pass(&Default::default());
+        pass.set_bind_group(0, &s.physics.group, &[]);
+        // No neighbor solve or gravity, only the boundary projection.
+        s.physics.dispatch(&mut pass, "polish", 64);
+    }
+    q.submit(Some(e.finish()));
+    let (p, _) = s.read(&d, &q).unwrap();
+    for (before, after) in parcels.iter().zip(p.iter()) {
+        assert_eq!(before.pos(), after.pos());
+    }
+}
+
+#[test]
+#[ignore = "native GPU"]
+fn skillet_stops_large_corrections_but_allows_a_spill_over_the_lip() {
+    let (_, d, q) = pollster::block_on(crate::headless_device()).unwrap();
+    let s = Bowl::new(&d, Config::default());
+    let step = |from: Vec3, to: Vec3| {
+        let mut f = Particle::new(to, 0.00135);
+        f.previous = from.extend(1.).to_array();
+        f
+    };
+    let inner = Vec3::new(0.068, 0., 0.018);
+    let outer = Vec3::new(0.076, 0., 0.018);
+    let base = Vec3::new(0.061, 0., 0.004);
+    let cork = Vec3::new(0.068, 0., -0.002);
+    let rise = Vec3::Z * 0.008;
+    let spout = Vec3::new(0., -0.076, 0.022);
+    let cases = [
+        step(inner, outer),
+        step(outer, inner),
+        step(base, cork),
+        step(inner + rise, outer + rise),
+        step(cork, cork),
+        step(spout + rise, spout),
+    ];
+    q.write_buffer(&s.particles, 0, bytemuck::cast_slice(&cases));
+    let mut e = d.create_command_encoder(&Default::default());
+    {
+        let mut pass = e.begin_compute_pass(&Default::default());
+        pass.set_bind_group(0, &s.physics.group, &[]);
+        s.physics.dispatch(&mut pass, "polish", 64);
+    }
+    q.submit(Some(e.finish()));
+    let (p, _) = s.read(&d, &q).unwrap();
+    assert!(p[0].pos().x <= 0.06866);
+    assert!(p[1].pos().x >= 0.07534);
+    let foot = p[2].pos() - Vec3::new(0.053, 0., 0.017);
+    assert!(foot.length() <= 0.01566);
+    assert_eq!(p[3].pos(), outer + rise);
+    assert_eq!(p[4].pos(), cork);
+    assert!((p[5].pos().z - SKILLET_RIM - 0.00135).abs() < 1e-7);
+}
+
+#[test]
+#[ignore = "native GPU"]
+fn skillet_retires_a_piercing_pull_but_keeps_a_drape_and_a_torn_gap() {
+    let (_, d, q) = pollster::block_on(crate::headless_device()).unwrap();
+    let s = Bowl::new(&d, Config::default());
+    s.controls(
+        &q,
+        Controls {
+            elasticity: 0.,
+            ..Default::default()
+        },
+    );
+    let pair = [
+        Particle::new(Vec3::new(0.064, 0., 0.014), 0.00135),
+        Particle::new(Vec3::new(0.078, 0., -0.002), 0.00135),
+    ];
+    let run = |path: [(f32, f32); 5], broken: bool| {
+        let mut link = [0f32; 12];
+        link[0] = f32::from_bits(2);
+        link[2] = 0.003;
+        link[3] = 0.3;
+        link[6] = if broken { -0.09 } else { 0.2 };
+        link[7] = 0.003;
+        let mut thread = [[0., 0., 0., 60.]; 10];
+        for (knot, (x, z)) in thread.iter_mut().zip(path) {
+            *knot = [x * 0.001, 0., z * 0.001, 0.0004];
+        }
+        q.write_buffer(&s.particles, 0, bytemuck::cast_slice(&pair));
+        q.write_buffer(&s.links, 0, bytemuck::cast_slice(&link));
+        q.write_buffer(&s.threads, 0, bytemuck::cast_slice(&thread));
+        let mut e = d.create_command_encoder(&Default::default());
+        e.clear_buffer(&s.args, 0, Some(256));
+        {
+            let mut pass = e.begin_compute_pass(&Default::default());
+            // Draw first to catch a one-frame spike before material is returned.
+            pass.set_bind_group(0, &s.surface.group, &[]);
+            s.surface.dispatch(&mut pass, "selectPulls", 64);
+            s.surface.dispatch(&mut pass, "filaments", 64);
+            pass.set_bind_group(0, &s.physics.group, &[]);
+            for stage in ["predict", "history", "debit"] {
+                s.physics.dispatch(&mut pass, stage, 64);
+            }
+        }
+        q.submit(Some(e.finish()));
+        let (p, m) = s.read(&d, &q).unwrap();
+        assert_eq!(p[0].previous[3], p[1].previous[3]);
+        (
+            read_pull_mesh(&s, &d, &q).is_empty(),
+            m[26].to_bits(),
+            p[0].previous[3],
+        )
+    };
+    let drape = [(66., 21.), (68., 25.), (72., 26.), (77., 25.), (78., 12.)];
+    assert_eq!(run(drape, false), (false, 0, 0.70));
+    // The spill and the pool are separated by the curved wall below the rim.
+    let low = [(64., 11.), (64., 9.), (75., 5.), (76., 2.), (77., 0.)];
+    assert_eq!(run(low, true), (false, 0, 0.70));
+    assert_eq!(run(low, false), (true, 1, 1.));
+}
+
+#[test]
+#[ignore = "native GPU"]
+fn only_free_spans_extract_and_a_submerged_strand_returns_its_material() {
+    let (_, d, q) = pollster::block_on(crate::headless_device()).unwrap();
+    let s = Bowl::new(&d, Config::default());
+    // Exercise just one mature link without forming any new neighbors.
+    s.controls(
+        &q,
+        Controls {
+            elasticity: 0.,
+            ..Default::default()
+        },
+    );
+    let mut link = [0f32; 12];
+    link[0] = f32::from_bits(2);
+    link[2] = 0.003;
+    link[3] = 0.2;
+    link[7] = 0.003;
+    q.write_buffer(&s.links, 0, bytemuck::cast_slice(&link));
+    let project = |height, width: f32| {
+        let pair = [-1., 1.].map(|sign| {
+            let mut p = Particle::new(Vec3::new(sign * width * 0.5, 0., height), 0.00135);
+            p.velocity[0] = sign * 0.01;
+            p
+        });
+        q.write_buffer(&s.particles, 0, bytemuck::cast_slice(&pair));
+        let mut e = d.create_command_encoder(&Default::default());
+        {
+            let mut pass = e.begin_compute_pass(&Default::default());
+            pass.set_bind_group(0, &s.physics.group, &[]);
+            for stage in ["predict", "history", "extract", "debit"] {
+                s.physics.dispatch(&mut pass, stage, 64);
+            }
+        }
+        q.submit(Some(e.finish()));
+        let (p, m) = s.read(&d, &q).unwrap();
+        assert_eq!(p[0].previous[3], p[1].previous[3]);
+        ([m[24].to_bits(), m[26].to_bits()], p[0])
+    };
+    // The same opening speed and sparse endpoint densities can occur in
+    // the wake of the spoon or on an exposed pull.
+    let (counts, p) = project(0.010, 0.008);
+    assert_eq!(counts, [0, 0]);
+    assert_eq!(p.previous[3], 1.);
+    let (counts, p) = project(0.045, 0.008);
+    assert_eq!(counts, [1, 0]);
+    assert_eq!(p.previous[3], 0.70);
+
+    // Drop the ends first, leaving the center knot hanging over the lip.
+    let mut thread = [[0., 0., 0.010, 0.]; 10];
+    thread[2][2] = 0.040;
+    thread[5..].fill([0.02, 0., 0., 60.]);
+    let lower = |thread: &[[f32; 4]; 10]| {
+        q.write_buffer(&s.threads, 0, bytemuck::cast_slice(thread));
+        q.write_buffer(&s.links, 6 * 4, bytemuck::bytes_of(&0.2f32));
+        project(0.010, 0.022)
+    };
+    assert_eq!(lower(&thread).0, [1, 0]);
+    thread[2][2] = 0.010;
+    let (counts, p) = lower(&thread);
+    assert_eq!(counts, [1, 1]);
+    assert_eq!(p.previous[3], 1.);
+    assert!((p.velocity[3] - 67.).abs() < 1e-4);
+    assert!((p.velocity[0] - (-0.01 * 0.70 + 0.02 * 0.30)).abs() < 1e-6);
+    assert_eq!(project(0.010, 0.022).0, [1, 1]);
+}
+
+#[test]
+#[ignore = "native GPU"]
+fn clockwise_stir_settles_with_the_spoon_still_in_the_cheese() {
+    let (_, d, q) = pollster::block_on(crate::headless_device()).unwrap();
+    let s = Bowl::new(&d, Config::for_hz(1000).unwrap().with_spacing(0.002));
+    // Drop the spoon, sweep once clockwise with a fixed handle direction,
+    // then hold the submerged target for two seconds. No render passes.
+    advance(&s, &d, &q, 0, 600, "rest");
+    let step = || {
+        let mut e = d.create_command_encoder(&Default::default());
+        s.tick(&mut e);
+        q.submit(Some(e.finish()));
+    };
+    for tick in 600..6000 {
+        let turn = ((tick as f32 / 1000. - 1.) / 3.).clamp(0., 1.);
+        let angle = -std::f32::consts::TAU * turn;
+        let mut u = Controls::default();
+        u.pose.center = Vec3::new(0.031 * angle.sin(), -0.031 * angle.cos(), 0.005);
+        s.controls(&q, u);
+        step();
+    }
+    let mut motion = 0.;
+    let samples = 48;
+    for _ in 0..samples {
+        step();
+        let (p, m) = s.read(&d, &q).unwrap();
+        assert_eq!(m[27].to_bits(), 0);
+        let live = m[24].to_bits() - m[26].to_bits();
+        // A few pulls may clear the pool on a mound beside the spoon.
+        assert!(live < 16, "{live} strands after one stir");
+        let cheese = &p[..s.cheese as usize];
+        assert_eq!(
+            cheese.iter().filter(|f| f.previous[3] < 0.99).count(),
+            2 * live as usize
+        );
+        // At 1 kHz the previous position is exactly one tick old. A pressure
+        // wave can be slow enough to pass the alternating-tick check.
+        for f in cheese {
+            motion += (f.position[2] - f.previous[2]).powi(2);
+        }
+    }
+    let rms = (motion / (s.cheese * samples) as f32).sqrt();
+    assert!(rms < 0.000005, "vertical RMS step {rms} m after stirring");
+}
+
+#[test]
+#[ignore = "native GPU"]
+fn a_deep_stir_and_lift_does_not_leave_a_standing_wave_at_400_hz() {
+    let (_, d, q) = pollster::block_on(crate::headless_device()).unwrap();
+    for spacing in [0.002, 0.003] {
+        let s = Bowl::new(&d, Config::for_hz(400).unwrap().with_spacing(spacing));
+        // Sweep a wide circle with the target pressed to the floor,
+        // pull back towards the center, then lift clear of the pool.
+        let mut motion = 0.;
+        let samples = 80;
+        for tick in 0..3200 + samples {
+            let t = tick as f32 / 400.;
+            let angle = std::f32::consts::TAU * ((t - 1.) / 2.5).clamp(0., 1.);
+            let radius = if t < 1. {
+                0.031
+            } else {
+                0.055 * (1. - 0.8 * ((t - 3.5) / 0.5).clamp(0., 1.))
+            };
+            let mut u = Controls::default();
+            u.pose.center = Vec3::new(
+                radius * angle.sin(),
+                -radius * angle.cos(),
+                if t < 0.5 {
+                    0.052
+                } else {
+                    ((t - 4.) * 0.095).clamp(0., 0.12)
+                },
+            );
+            s.controls(&q, u);
+            let mut e = d.create_command_encoder(&Default::default());
+            s.tick(&mut e);
+            q.submit(Some(e.finish()));
+            if tick < 3200 {
+                continue;
+            }
+
+            let (p, m) = s.read(&d, &q).unwrap();
+            assert_eq!(m[27].to_bits(), 0);
+            // The mode lasts 10–14 ticks per cycle, so a test for
+            // alternating displacements misses it. Average the signed
+            // vertical step across the bed before taking RMS over time.
+            let mut step = 0.;
+            let mut count = 0;
+            for f in &p[..s.cheese as usize] {
+                if f.position[2] < 0.030 {
+                    step += f.position[2] - f.previous[2];
+                    count += 1;
+                }
+            }
+            assert!(count > s.cheese / 2);
+            motion += (step / count as f32).powi(2);
+        }
+        let rms = (motion / samples as f32).sqrt();
+        assert!(rms < 0.000003, "spacing {spacing}, RMS bed step {rms} m");
+    }
+}
+
+#[test]
+#[ignore = "native GPU"]
 fn resting_bowl_does_not_chatter_between_projections() {
     let (_, d, q) = pollster::block_on(crate::headless_device()).unwrap();
     // An even number of substeps can hide a two-cycle in rendered frames.
     // Check both parities, and measure the last substep before velocity smoothing.
-    for substeps in [4, 3, 2] {
-        let s = Bowl::new(
-            &d,
-            Config {
-                substeps,
-                iterations: Config::iterations_for_substeps(substeps),
-                ..Default::default()
-            },
-        );
-        advance(&s, &d, &q, 0, 180, "rest");
+    let base = Config::default();
+    let presets = [60, 400, 1000].map(|hz| Config::for_hz(hz).unwrap());
+    let alternate = [2, 3].map(|substeps| Config {
+        substeps,
+        iterations: Config::iterations_for_substeps(substeps),
+        ..base
+    });
+    for config in alternate
+        .into_iter()
+        .chain(presets)
+        // This arrangement can trap a floor parcel between two kernels.
+        .chain([Config {
+            seed: 2,
+            ..Config::for_hz(400).unwrap()
+        }])
+        .chain(presets.map(|c| c.with_spacing(0.002)))
+    {
+        let Config {
+            substeps,
+            hz,
+            spacing,
+            ..
+        } = config;
+        let s = Bowl::new(&d, config);
+        let settled = config.hz * 3;
+        advance(&s, &d, &q, 0, settled, "rest");
         let (mut older, _) = s.read(&d, &q).unwrap();
-        advance(&s, &d, &q, 180, 181, "rest");
+        advance(&s, &d, &q, settled, settled + 1, "rest");
         let (mut last, _) = s.read(&d, &q).unwrap();
         let mut motion = [[0.; 2]; 2];
+        let mut reversals = vec![0u32; s.len as usize];
+        let mut vertical_jumps = vec![0u32; s.len as usize];
         let samples = 30;
-        for tick in 181..181 + samples {
+        for tick in settled + 1..settled + 1 + samples {
             advance(&s, &d, &q, tick, tick + 1, "rest");
             let (now, m) = s.read(&d, &q).unwrap();
             assert_eq!(m[27].to_bits(), 0);
@@ -142,18 +639,50 @@ fn resting_bowl_does_not_chatter_between_projections() {
                 let prior = last[i].pos() - older[i].pos();
                 totals[0] += step.length_squared();
                 totals[1] += (frame - prior).length_squared();
+                // A two-cycle with amplitude d between heights changes
+                // vertical displacement by 2d. Ignore sub-micron noise.
+                let bounce = (frame.z - prior.z).abs() * 0.5;
+                // A parcel sliding back and forth along the floor can
+                // alternate by a tenth of a spacing with no Z motion.
+                let sliding = frame.dot(prior) < 0.
+                    && (frame - prior).length_squared() > (0.08 * spacing).powi(2);
+                if sliding || (frame.z * prior.z < 0. && bounce > 0.000004) {
+                    reversals[i] += 1;
+                }
+                if bounce > 0.000008 {
+                    vertical_jumps[i] += 1;
+                }
             }
             older = last;
             last = now;
         }
+        // Whole-bowl RMS can hide even a continuously bouncing kernel.
+        // Also catch slower pressure waves affecting pockets of cheese,
+        // while allowing individual parcels to settle into new gaps.
+        let worst = reversals.into_iter().max().unwrap();
+        assert!(
+            worst < samples * 4 / 5,
+            "{config:?}, one particle reversed {worst} times in {samples} ticks"
+        );
+        let unsettled = vertical_jumps[..s.cheese as usize]
+            .iter()
+            .filter(|&&count| count > samples / 2)
+            .count();
+        assert!(
+            unsettled * 100 < s.cheese as usize,
+            "{config:?}, repeated vertical jumps in {unsettled} cheese parcels"
+        );
         for (particle_count, totals) in [s.cheese, s.len - s.cheese].into_iter().zip(motion) {
             let [step, jitter] = totals.map(|sum| (sum / (particle_count * samples) as f32).sqrt());
             // Allow gradual settling. A changing frame displacement catches
             // reversals without treating steady drift as vibration.
-            assert!(step < 0.000025, "{substeps} substeps, RMS step {step} m");
+            assert!(
+                step < 0.000025,
+                "{hz} Hz, {spacing} m, {substeps} substeps, RMS step {step} m"
+            );
             assert!(
                 jitter < 0.000030,
-                "{substeps} substeps, RMS jitter {jitter} m"
+                "{hz} Hz, {spacing} m, {substeps} substeps, RMS jitter {jitter} m"
             );
         }
     }
@@ -162,8 +691,26 @@ fn resting_bowl_does_not_chatter_between_projections() {
 #[test]
 #[ignore = "native GPU"]
 fn repeated_scoops_keep_corn_mixed_and_release_the_load() {
+    repeated_scoops(Config::default());
+}
+
+#[test]
+#[ignore = "native GPU"]
+fn repeated_scoops_at_400_hz_keep_corn_mixed_and_release_the_load() {
+    repeated_scoops(Config::for_hz(400).unwrap());
+}
+
+#[test]
+#[ignore = "native GPU"]
+fn repeated_scoops_at_1000_hz_keep_corn_mixed_and_release_the_load() {
+    repeated_scoops(Config::for_hz(1000).unwrap());
+}
+
+fn repeated_scoops(config: Config) {
     let (_, d, q) = pollster::block_on(crate::headless_device()).unwrap();
-    let s = Bowl::new(&d, Config::default());
+    let s = Bowl::new(&d, config);
+    // Compare the same points in the gesture on each clock.
+    let tick = |frame: u32| (frame * config.hz).div_ceil(60);
     let read = || {
         let (p, m) = s.read(&d, &q).unwrap();
         assert_eq!(m[27].to_bits(), 0);
@@ -176,8 +723,8 @@ fn repeated_scoops_keep_corn_mixed_and_release_the_load() {
     };
     // Follow the actual parcels in the spoon at the beginning of the tip.
     // They should resist the initial tilt, then release as the spoon turns.
-    advance(&s, &d, &q, 0, 60, "rest");
-    advance(&s, &d, &q, 0, 360, "scoop");
+    advance(&s, &d, &q, tick(0), tick(60), "rest");
+    advance(&s, &d, &q, tick(0), tick(360), "scoop");
     let (p, pose) = read();
     let held: Vec<_> = (0..s.cheese as usize)
         .filter(|&j| pose.inside(p[j].pos()))
@@ -187,21 +734,23 @@ fn repeated_scoops_keep_corn_mixed_and_release_the_load() {
         let (p, pose) = read();
         held.iter().filter(|&&j| pose.inside(p[j].pos())).count()
     };
-    advance(&s, &d, &q, 360, 389, "scoop");
+    advance(&s, &d, &q, tick(360), tick(389), "scoop");
     assert!(retained() * 3 > held.len() * 2);
-    advance(&s, &d, &q, 389, 469, "scoop");
+    advance(&s, &d, &q, tick(389), tick(469), "scoop");
     assert!(retained() * 3 < held.len());
 
     // Three continuous cycles, with no reseeding. Test physical mixing
     // independently of surface reconstruction or a persistent coating.
-    advance(&s, &d, &q, 469, 1800, "scoop");
+    advance(&s, &d, &q, tick(469), tick(1800), "scoop");
     let (p, _) = read();
     let (cheese, corn) = p.split_at(s.cheese as usize);
     let mean_z = |p: &[Particle]| p.iter().map(|f| f.pos().z).sum::<f32>() / p.len() as f32;
     let separation = (mean_z(corn) - mean_z(cheese)).abs();
     assert!(separation < 0.0018, "mean height difference {separation} m");
     let exposed = corn
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .filter(|pair| {
             let a = pair[0].pos();
             let b = pair[1].pos();
@@ -291,7 +840,9 @@ fn dry_scoop_reset_and_release() {
             pitch: m[3],
             yaw: m[12],
         };
-        p.chunks_exact(2)
+        p.as_chunks::<2>()
+            .0
+            .iter()
             .filter(|k| pose.inside((k[0].pos() + k[1].pos()) * 0.5))
             .count()
     };
@@ -392,6 +943,81 @@ fn hundred_pull_cycles_return_all_material() {
 
 #[test]
 #[ignore = "native GPU"]
+fn fine_bowl_caches_both_neighbor_lists_without_truncating_contacts() {
+    let (_, d, q) = pollster::block_on(crate::headless_device()).unwrap();
+    let s = Bowl::new(&d, Config::default().with_spacing(0.002));
+    advance(&s, &d, &q, 0, 45, "scoop");
+    let bytes = crate::read_buffer(&d, &q, &s.candidates, s.candidates.size()).unwrap();
+    let data: &[u32] = bytemuck::cast_slice(&bytes[16 * (1 + GRID) as usize..]);
+    let n = s.cheese as usize;
+    let total = s.len as usize;
+    let position = |i: usize| {
+        Vec3::from_array(std::array::from_fn(|axis| {
+            f32::from_bits(data[4 * i + axis])
+        }))
+    };
+    let counts = |i: usize| {
+        let packed = data[4 * i + 3];
+        assert_ne!(packed, u32::MAX, "unexpected exhaustive scan for {i}");
+        let front = (packed & 1023) as usize;
+        let back = ((packed >> 10) & 1023) as usize;
+        let contacts = (packed >> 20) as usize;
+        assert!(contacts <= front);
+        if i >= n {
+            assert_eq!(contacts, front);
+        }
+        (front, back, contacts)
+    };
+    // Compare the two longest lists against a brute-force search at the
+    // positions that built the grid, before any subsequent projections.
+    let corn_start = 4 * total + n * CANDIDATE_CAPACITY as usize;
+    for (range, base, cap) in [
+        (0..n, 4 * total, CANDIDATE_CAPACITY as usize),
+        (n..total, corn_start, PROXY_CAPACITY as usize),
+    ] {
+        let i = range
+            .clone()
+            .max_by_key(|&i| {
+                let (a, b, _) = counts(i);
+                a + b
+            })
+            .unwrap();
+        let (front, back, contacts) = counts(i);
+        assert!(front + back <= cap, "unexpected exhaustive scan for {i}");
+        if i >= n {
+            assert!(front + back > CANDIDATE_CAPACITY as usize);
+        }
+        let slot = |k: usize| data[base + k * range.len() + i - range.start] as usize;
+        if i < n {
+            assert!((0..front).all(|k| slot(k) >= n));
+            assert!((cap - back..cap).all(|k| slot(k) < n));
+        }
+        let mut found: Vec<_> = (0..front)
+            .map(|k| (slot(k), k < contacts))
+            .chain((cap - back..cap).map(|k| (slot(k), false)))
+            .collect();
+        found.sort_unstable();
+        let mut expected = Vec::new();
+        for j in 0..total {
+            if i == j || (i >= n && j >= n && (i - n) / 2 == (j - n) / 2) {
+                continue;
+            }
+            let (reach, contact) = match (i < n, j < n) {
+                (true, true) => (0.004, 0.),
+                (false, false) => (0.0091, 0.0071),
+                _ => (0.00655, 0.00445),
+            };
+            let d = position(i).distance(position(j));
+            if d < reach + 0.00165 {
+                expected.push((j, contact > 0. && d < contact + 0.00165));
+            }
+        }
+        assert_eq!(found, expected);
+    }
+}
+
+#[test]
+#[ignore = "native GPU"]
 fn dense_neighbor_list_overflow_preserves_density() {
     let (_, d, q) = pollster::block_on(crate::headless_device()).unwrap();
     let s = Bowl::new(
@@ -423,7 +1049,7 @@ fn kernel_frame_and_coating_survive_checkpoint_reset() {
     let original = s.read(&d, &q).unwrap();
     let corn = &original.0[s.cheese as usize..];
     let mut rolling = false;
-    for pair in corn.chunks_exact(2) {
+    for pair in corn.as_chunks::<2>().0 {
         let side = Vec3::from_slice(&pair[0].wet);
         let axle = (pair[1].pos() - pair[0].pos()).normalize();
         assert!(side.dot(axle).abs() < 0.0001);
@@ -438,15 +1064,23 @@ fn kernel_frame_and_coating_survive_checkpoint_reset() {
     // mesh untouched until a comparison is requested.
     assert!(
         coating
-            .chunks_exact(FILM_STRIDE as usize)
+            .as_chunks::<{ FILM_STRIDE as usize }>()
+            .0
+            .iter()
             .all(|f| f[6..].iter().all(|&x| x == 0.))
     );
-    assert!(coating.chunks_exact(FILM_STRIDE as usize).any(|m| {
-        let m = &m[..6];
-        let low = m.iter().copied().fold(1., f32::min);
-        let high = m.iter().copied().fold(0., f32::max);
-        high - low > 0.65
-    }));
+    assert!(
+        coating
+            .as_chunks::<{ FILM_STRIDE as usize }>()
+            .0
+            .iter()
+            .any(|m| {
+                let m = &m[..6];
+                let low = m.iter().copied().fold(1., f32::min);
+                let high = m.iter().copied().fold(0., f32::max);
+                high - low > 0.65
+            })
+    );
     let path = std::env::temp_dir().join(format!("corn-frame-{}.bowl", std::process::id()));
     s.save_start(&d, &q, &path).unwrap();
     s.reset(&q);
@@ -547,8 +1181,9 @@ fn one_sided_wetting_rolls_with_the_kernel_and_drains_after_release() {
             let args = crate::read_buffer(&d, &q, &s.args, 20).unwrap();
             let args: &[u32] = bytemuck::cast_slice(&args);
             assert_eq!(args[4], 0);
-            let bytes = crate::read_buffer(&d, &q, &s.vertices, args[0] as u64 * BOWL_VERTEX_BYTES)
-                .unwrap();
+            let bytes =
+                crate::read_buffer(&d, &q, &s.kernels.vertices, FILM_SITES * BOWL_VERTEX_BYTES)
+                    .unwrap();
             let vertices = shading_vertices(&bytes);
             assert!(vertices.iter().flatten().all(|v| v.is_finite()));
             assert_eq!(read_coating(&s, &d, &q), rolled);
@@ -597,9 +1232,316 @@ fn empty_bowl_draws_without_food_or_coating() {
     assert!(u32::from_ne_bytes(count.try_into().unwrap()) > 0);
 }
 
+#[test]
+#[ignore = "native GPU"]
+fn paused_diagnostics_isolate_layers_without_moving_the_bowl() {
+    use crate::continuum::render::{BowlQuality, BowlSampling};
+    let (_, d, q) = pollster::block_on(crate::headless_device()).unwrap();
+    let mut s = Bowl::new(&d, Config::for_hz(1000).unwrap().with_spacing(0.002));
+    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+    let sampling = BowlSampling {
+        contact_msaa: false,
+        ..BowlQuality::Fast.into()
+    };
+    let mut r = Renderer::bowl_with_quality(&d, 256, 256, format, sampling);
+    let target = d.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d {
+            width: 256,
+            height: 256,
+            depth_or_array_layers: 1,
+        },
+        dimension: wgpu::TextureDimension::D2,
+        mip_level_count: 1,
+        sample_count: 1,
+        format,
+        usage: wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let pixels = d.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: 256 * 256 * 4,
+        usage: Usage::COPY_SRC | Usage::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let mut previous = None;
+    let mut draw = |s: &Bowl, u: Controls, r: &Renderer| {
+        s.controls(&q, u);
+        let mut e = d.create_command_encoder(&Default::default());
+        let key = (u.mesh_settings(), s.screen.is_some());
+        if previous != Some(key) {
+            s.reconstruct(&mut e);
+            previous = Some(key);
+        }
+        s.draw(
+            &q,
+            &mut e,
+            r,
+            &target.create_view(&Default::default()),
+            RenderSettings {
+                camera: Camera {
+                    tilt: 0.6,
+                    yaw: 0.5,
+                    zoom: 1.55,
+                },
+                aspect: 1.,
+                temperature: false,
+            },
+        );
+        e.copy_texture_to_buffer(
+            target.as_image_copy(),
+            wgpu::ImageCopyBuffer {
+                buffer: &pixels,
+                layout: wgpu::ImageDataLayout {
+                    bytes_per_row: Some(1024),
+                    ..Default::default()
+                },
+            },
+            target.size(),
+        );
+        q.submit(Some(e.finish()));
+        let args = crate::read_buffer(&d, &q, &s.args, 20).unwrap();
+        let args: &[u32] = bytemuck::cast_slice(&args);
+        assert_eq!(args[4], 0, "vertex overflow");
+        (
+            args[0]
+                + s.kernel_draw().map_or(0, |mesh| mesh.index_count())
+                + s.skillet.range(s.controls.get().visuals).len() as u32
+                + if s.controls.get().visuals.enabled(Effect::Spoon) {
+                    s.spoon.index_count
+                } else {
+                    0
+                },
+            crate::read_buffer(&d, &q, &pixels, pixels.size()).unwrap(),
+        )
+    };
+
+    let mut e = d.create_command_encoder(&Default::default());
+    s.tick(&mut e);
+    q.submit(Some(e.finish()));
+    let before = s.read(&d, &q).unwrap();
+    let film = read_coating(&s, &d, &q);
+    let u = Controls::default();
+    let mut render = |u| draw(&s, u, &r);
+    let (count, original) = render(u);
+    let mut culled = u;
+    culled.visuals.set(Effect::KernelCulling, true);
+    let mut unculled = u;
+    unculled.visuals.set(Effect::KernelCulling, false);
+    assert_eq!(culled.mesh_settings(), unculled.mesh_settings());
+    assert!(render(culled).1 == render(unculled).1);
+    for effect in [
+        Effect::Shadows,
+        Effect::SoftShadows,
+        Effect::Specular,
+        Effect::Reflections,
+        Effect::Lighting,
+        Effect::ContactFilm,
+        Effect::Transmission,
+        Effect::TableTexture,
+        Effect::CastIron,
+    ] {
+        let mut edited = u;
+        edited.visuals.set(effect, false);
+        assert_eq!(edited.mesh_settings(), u.mesh_settings());
+        let (new_count, image) = render(edited);
+        assert_eq!(count, new_count);
+        assert!(image != original, "{effect:?} had no effect");
+    }
+    assert!(render(u).1 == original);
+    let mut empty = u;
+    for layer in [
+        Effect::Kernels,
+        Effect::Fluid,
+        Effect::LooseDrops,
+        Effect::Spoon,
+        Effect::Bowl,
+        Effect::Table,
+        Effect::Webs,
+        Effect::Strands,
+    ] {
+        empty.visuals.set(layer, false);
+    }
+    let (zero, clear) = render(empty);
+    assert_eq!(zero, 0);
+    assert!(
+        clear
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|pixel| pixel == &clear[..4])
+    );
+    for layer in [
+        Effect::Kernels,
+        Effect::Fluid,
+        Effect::Spoon,
+        Effect::Bowl,
+        Effect::Table,
+    ] {
+        let mut solo = empty;
+        solo.visuals.set(layer, true);
+        let (n, image) = render(solo);
+        assert!(n > 0 && n < count && image != clear, "{layer:?} missing");
+        if matches!(layer, Effect::Bowl | Effect::Table) {
+            let (own, other) = if layer == Effect::Bowl {
+                (Effect::CastIron, Effect::TableTexture)
+            } else {
+                (Effect::TableTexture, Effect::CastIron)
+            };
+            solo.visuals.set(other, false);
+            assert!(render(solo).1 == image, "{other:?} leaked onto {layer:?}");
+            solo.visuals.set(own, false);
+            assert!(render(solo).1 != image, "{own:?} did not affect {layer:?}");
+        }
+    }
+    let mut food = empty;
+    food.visuals.set(Effect::Kernels, true);
+    food.visuals.set(Effect::KernelCulling, true);
+    let mut hidden = |mut controls: Controls| {
+        let image = render(controls).1;
+        let rx = s.render_telemetry(&d, &q);
+        d.poll(wgpu::Maintain::Wait);
+        let hidden = rx.recv().unwrap().culled.unwrap();
+        controls.visuals.set(Effect::KernelCulling, false);
+        assert!(image == render(controls).1);
+        hidden
+    };
+    let behind_corn = hidden(food);
+    food.visuals.set(Effect::Fluid, true);
+    let under_cheese = hidden(food);
+    assert!(
+        under_cheese > behind_corn && under_cheese < s.config.kernels,
+        "{under_cheese} vs {behind_corn}"
+    );
+    let mut full = u;
+    full.visuals.set(Effect::Refit, false);
+    full.visuals.set(Effect::CoarseKernels, false);
+    assert!(render(full).0 > count);
+    assert!(s.mesh_tick.get().is_none());
+    assert_eq!(render(u).0, count);
+    assert!(s.mesh_tick.get().is_some());
+    assert!(s.set_screen_fluid(&d, &q, true));
+    assert!(s.mesh_tick.get().is_none());
+    let projected = draw(&s, u, &r).1;
+    assert!(projected != original && projected != clear);
+    assert!(draw(&s, u, &r).1 == projected);
+    assert!(draw(&s, empty, &r).1 == clear);
+    assert!(draw(&s, u, &r).1 == projected);
+    // A paused view can advance the opening without rebuilding the scene.
+    let still = Controls {
+        temporal: false,
+        ..u
+    };
+    let full_color = draw(&s, still, &r).1;
+    r.set_intro_time(0.);
+    let wire = draw(&s, still, &r).1;
+    assert!(
+        wire.as_chunks::<4>()
+            .0
+            .iter()
+            .all(|p| p[0] == p[1] && p[1] == p[2])
+    );
+    assert!(wire.as_chunks::<4>().0.iter().any(|p| p[0] > 220));
+    assert_eq!(&wire[..4], &[0, 0, 0, 255]);
+    r.set_intro_time(2.5);
+    let midway = draw(&s, still, &r).1;
+    assert!(midway.as_chunks::<4>().0.iter().any(|p| p[0] > p[2]));
+    assert_eq!(&midway[..4], &[0, 0, 0, 255]);
+    r.set_intro_time(5.);
+    assert!(draw(&s, still, &r).1 == full_color);
+    assert!(s.set_screen_fluid(&d, &q, false));
+    assert!(draw(&s, u, &r).1 == original);
+    assert_eq!(s.read(&d, &q).unwrap(), before);
+    assert_eq!(read_coating(&s, &d, &q), film);
+}
+
+#[test]
+#[ignore = "native GPU"]
+fn corn_occlusion_uses_current_camera_and_all_samples() {
+    let (_, d, q) = pollster::block_on(crate::headless_device()).unwrap();
+    let s = Bowl::new(
+        &d,
+        Config {
+            kernels: 10,
+            dry: true,
+            ..Config::default()
+        },
+    );
+    // Nine overlapping foreground kernels cover the tenth from above.
+    // Without touching physics or reconstructing, turn to see it edge-on.
+    let mut food = Vec::new();
+    for i in 0..10 {
+        let p = if i == 9 {
+            Vec3::Z * 0.025
+        } else {
+            Vec3::new((i % 3) as f32 - 1., (i / 3) as f32 - 1., 0.) * 0.0056 + Vec3::Z * 0.058
+        };
+        for side in [-1., 1.] {
+            let mut proxy = Particle::new(p + Vec3::X * (side * 0.00155), 0.00355);
+            proxy.wet[1] = 1.;
+            food.push(proxy);
+        }
+    }
+    q.write_buffer(&s.particles, 0, bytemuck::cast_slice(&food));
+    let mut u = Controls::default();
+    for id in [Effect::Spoon, Effect::Table, Effect::Bowl] {
+        u.visuals.set(id, false);
+    }
+    u.visuals.set(Effect::KernelCulling, true);
+    s.controls(&q, u);
+    let mut e = d.create_command_encoder(&Default::default());
+    s.reconstruct(&mut e);
+    q.submit(Some(e.finish()));
+
+    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+    let r = Renderer::bowl(&d, 513, 511, format);
+    let target = d.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d {
+            width: 513,
+            height: 511,
+            depth_or_array_layers: 1,
+        },
+        dimension: wgpu::TextureDimension::D2,
+        mip_level_count: 1,
+        sample_count: 1,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+    });
+    let view = target.create_view(&Default::default());
+    let hidden = |tilt| {
+        let mut e = d.create_command_encoder(&Default::default());
+        s.draw(
+            &q,
+            &mut e,
+            &r,
+            &view,
+            RenderSettings {
+                camera: Camera {
+                    tilt,
+                    zoom: 4.,
+                    yaw: 0.,
+                },
+                aspect: 513. / 511.,
+                temperature: false,
+            },
+        );
+        q.submit(Some(e.finish()));
+        let rx = s.render_telemetry(&d, &q);
+        d.poll(wgpu::Maintain::Wait);
+        rx.recv().unwrap().culled.unwrap()
+    };
+    assert_eq!(hidden(0.), 1);
+    assert_eq!(hidden(1.5), 0);
+    assert_eq!(hidden(0.), 1);
+}
+
 fn shading_vertices(bytes: &[u8]) -> Vec<[f32; 11]> {
     bytes
-        .chunks_exact(BOWL_VERTEX_BYTES as usize)
+        .as_chunks::<{ BOWL_VERTEX_BYTES as usize }>()
+        .0
+        .iter()
         .map(|v| bytemuck::pod_read_unaligned(&v[..44]))
         .collect()
 }
@@ -626,7 +1568,7 @@ fn draw_fluid_patch(s: &Bowl, d: &Device, q: &Queue, patch: &[Particle]) {
     q.write_buffer(&s.particles, 0, bytemuck::cast_slice(patch));
     let n = patch.len() as u32;
     assert!(n <= s.cheese);
-    let params = Params::new(s.config, n, n, Controls::default());
+    let params = Params::new(s.config, n, n, s.controls.get());
     q.write_buffer(&s.params, 0, bytemuck::bytes_of(&params));
     let mut e = d.create_command_encoder(&Default::default());
     e.clear_buffer(&s.args, 0, None);
@@ -636,10 +1578,196 @@ fn draw_fluid_patch(s: &Bowl, d: &Device, q: &Queue, patch: &[Particle]) {
         pass.set_bind_group(0, &s.surface.group, &[]);
         s.surface.dispatch(&mut pass, "splat", n);
         for stage in ["filterSurface", "cells", "faces"] {
-            s.surface.dispatch(&mut pass, stage, FIELD);
+            s.surface.dispatch(&mut pass, stage, s.config.field_size());
         }
     }
     q.submit(Some(e.finish()));
+}
+
+#[test]
+#[ignore = "native GPU"]
+fn spilled_cheese_has_the_same_surface_across_and_beyond_the_grid_edge() {
+    let (_, d, q) = pollster::block_on(crate::headless_device()).unwrap();
+    let s = Bowl::new(&d, Config::for_hz(400).unwrap().with_spacing(0.002));
+    let patch = |x: f32, y: f32| {
+        let center = Vec3::new(x, y, COUNTER_Z + 0.0009);
+        let drops = (0..80)
+            .map(|i| {
+                let offset = Vec3::new(
+                    (i % 8) as f32 - 3.5,
+                    (i / 8 % 5) as f32 - 2.,
+                    (i / 40) as f32,
+                );
+                Particle::new(center + 0.002 * offset, 0.0009)
+            })
+            .collect::<Vec<_>>();
+        draw_fluid_patch(&s, &d, &q, &drops);
+        read_pull_mesh(&s, &d, &q)
+            .into_iter()
+            .map(|v| (Vec3::from_slice(&v) - center, Vec3::from_slice(&v[3..])))
+            .collect::<Vec<_>>()
+    };
+    let reference = patch(0., 0.);
+    assert!(!reference.is_empty());
+    for (x, y) in [(0.108, 0.), (-0.112, 0.112), (0.154, -0.222)] {
+        let mesh = patch(x, y);
+        assert_eq!(mesh.len(), reference.len(), "spill at {x}, {y}");
+        for (p, n) in &reference {
+            assert!(
+                mesh.iter()
+                    .any(|(q, m)| p.distance(*q) < 0.000002 && n.distance(*m) < 0.003),
+                "missing or reshaped vertex {p:?} at {x}, {y}"
+            );
+        }
+    }
+    let mut controls = Controls::default();
+    controls.visuals.set(Effect::LooseDrops, false);
+    s.controls(&q, controls);
+    assert!(patch(0.154, -0.222).is_empty());
+}
+
+#[test]
+#[ignore = "native GPU"]
+fn fluid_normals_follow_a_drop_across_a_voxel_without_smoothing() {
+    let (_, d, q) = pollster::block_on(crate::headless_device()).unwrap();
+    for spacing in [0.002, 0.003] {
+        let s = Bowl::new(
+            &d,
+            Config {
+                tensile: true,
+                spacing,
+                ..Default::default()
+            },
+        );
+        // A grid-aligned lone parcel must still clear the filtered isovalue.
+        let drop = Particle::new(Vec3::new(0.020, 0.022, 0.014), 0.45 * spacing);
+        draw_fluid_patch(&s, &d, &q, &[drop]);
+        assert!(!read_pull_mesh(&s, &d, &q).is_empty());
+
+        let mut controls = Controls::default();
+        for effect in [
+            Effect::DensityFilter,
+            Effect::SmoothNormals,
+            Effect::Relaxation,
+        ] {
+            controls.visuals.set(effect, false);
+        }
+        s.controls(&q, controls);
+        // Coincident parcels make a radial field strong enough to survive
+        // every sub-voxel phase. Lighting should follow each vertex's radius
+        // even when an edge crossing appears or disappears near a corner.
+        for step in 0..=16 {
+            let center = Vec3::new(0.020 + 0.002 * step as f32 / 16., 0.0225, 0.014);
+            let parcel = Particle::new(center, 0.45 * spacing);
+            draw_fluid_patch(&s, &d, &q, &[parcel; 4]);
+            let mesh = read_pull_mesh(&s, &d, &q);
+            assert!(!mesh.is_empty());
+            for v in mesh {
+                let radial = (Vec3::from_slice(&v) - center).normalize();
+                let normal = Vec3::from_slice(&v[3..]);
+                assert!(
+                    normal.dot(radial) > 0.94,
+                    "spacing {spacing}, step {step}, expected {radial:?}, got {normal:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+#[ignore = "native GPU"]
+fn refit_follows_current_parcels_and_only_reuses_compatible_meshes() {
+    let (_, d, q) = pollster::block_on(crate::headless_device()).unwrap();
+    for (hz, spacing, interval) in [(1000, 0.003, 8u64), (400, 0.002, 3)] {
+        let config = Config {
+            tensile: true,
+            spacing,
+            ..Config::for_hz(hz).unwrap()
+        };
+        check_refit(&d, &q, config, interval);
+    }
+}
+
+fn check_refit(d: &Device, q: &Queue, config: Config, interval: u64) {
+    let s = Bowl::new(d, config);
+    let (mut particles, _) = seed(config);
+    // Pack the fixture into a clump. A single row at 2 mm spacing can
+    // fall below the surface isovalue everywhere.
+    for (i, p) in particles.iter_mut().enumerate() {
+        let site = Vec3::new((i % 3) as f32, (i / 3 % 3) as f32, (i / 9) as f32);
+        *p = Particle::new(
+            Vec3::Z * 0.075 + site * config.spacing,
+            0.45 * config.spacing,
+        );
+    }
+    q.write_buffer(&s.particles, 0, bytemuck::cast_slice(&particles));
+    let render = || {
+        let mut e = d.create_command_encoder(&Default::default());
+        s.reconstruct(&mut e);
+        q.submit(Some(e.finish()));
+        let args = crate::read_buffer(d, q, &s.args, 32).unwrap();
+        let args: &[u32] = bytemuck::cast_slice(&args);
+        assert_eq!(args[4], 0);
+        assert!(args[0] > args[5] && args[5] > 0);
+        crate::read_buffer(d, q, &s.vertices, u64::from(args[5]) * BOWL_VERTEX_BYTES).unwrap()
+    };
+    let first = shading_vertices(&render());
+    for tick in 1..interval {
+        for p in &mut particles {
+            p.position[0] += 0.0003;
+        }
+        q.write_buffer(&s.particles, 0, bytemuck::cast_slice(&particles));
+        q.write_buffer(&s.motor, 21 * 4, bytemuck::bytes_of(&(tick as f32)));
+        s.frame.set(s.frame.get().next());
+        let bytes = render();
+        let mesh = shading_vertices(&bytes);
+        assert_eq!(first.len(), mesh.len());
+        for (i, (base, v)) in first.iter().zip(&mesh).enumerate() {
+            assert!((v[0] - base[0] - 0.0003 * tick as f32).abs() < 1e-7);
+            assert_eq!(base[1..], v[1..]);
+            let offset = i * BOWL_VERTEX_BYTES as usize + 44;
+            let back: u16 = bytemuck::pod_read_unaligned(&bytes[offset..offset + 2]);
+            assert_eq!(back, 16384 - 150);
+        }
+        assert_eq!(s.mesh_tick.get().unwrap().built, 0);
+        assert_eq!(render(), bytes, "paused rebuild");
+    }
+    s.frame.set(s.frame.get().next());
+    q.write_buffer(&s.motor, 21 * 4, bytemuck::bytes_of(&(interval as f32)));
+    // Hold still on the remesh tick. Motion still spans just one tick.
+    let rebuilt = render();
+    for v in rebuilt.as_chunks::<{ BOWL_VERTEX_BYTES as usize }>().0 {
+        let back: [u16; 4] = bytemuck::pod_read_unaligned(&v[44..]);
+        assert_eq!(back[..3], [16384; 3]);
+    }
+    assert_eq!(s.mesh_tick.get().unwrap().built, interval);
+    // At a slower draw cadence, holding the old shading for a second
+    // draw would overshoot the rebuild interval.
+    let stride = interval / 2 + 1;
+    for _ in 0..stride {
+        s.frame.set(s.frame.get().next());
+    }
+    let tick = interval + stride;
+    q.write_buffer(&s.motor, 21 * 4, bytemuck::bytes_of(&(tick as f32)));
+    let refreshed = render();
+    assert_eq!(s.mesh_tick.get().unwrap().built, tick);
+    assert_eq!(render(), refreshed, "paused after a batched frame");
+    s.controls(
+        q,
+        Controls {
+            points: true,
+            ..Default::default()
+        },
+    );
+    // Diagnostic draws bypass the surface cache.
+    let mut e = d.create_command_encoder(&Default::default());
+    s.reconstruct(&mut e);
+    q.submit(Some(e.finish()));
+    assert!(s.mesh_tick.get().is_none());
+    s.controls(q, Controls::default());
+    render();
+    s.reset(q);
+    assert!(s.mesh_tick.get().is_none());
 }
 
 #[test]
@@ -676,7 +1804,9 @@ fn fluid_motion_tracks_slip_and_rejects_mixing_or_stale_samples() {
         let bytes =
             crate::read_buffer(&d, &q, &s.vertices, args[0] as u64 * BOWL_VERTEX_BYTES).unwrap();
         let mut motion: Vec<[u16; 4]> = bytes
-            .chunks_exact(BOWL_VERTEX_BYTES as usize)
+            .as_chunks::<{ BOWL_VERTEX_BYTES as usize }>()
+            .0
+            .iter()
             .map(|v| bytemuck::pod_read_unaligned(&v[44..]))
             .collect();
         motion.sort_unstable();
@@ -775,20 +1905,22 @@ struct TestPull {
     slot: usize,
 }
 impl TestPull {
-    fn draw(&self, s: &Bowl, d: &Device, q: &Queue, tick: u32, offset: Vec3) {
+    fn write(&self, s: &Bowl, q: &Queue, owner: u32, tick: u32, offset: Vec3) {
         let Self {
             span,
             damage,
             broken,
             slot,
         } = *self;
-        let clock = (tick * s.config.substeps) as f32;
-        q.write_buffer(&s.motor, 21 * 4, bytemuck::bytes_of(&clock));
         let at = |t: f32| Vec3::new((t - 0.5) * span, 0.04, 0.10) + offset;
         let pair = [0., 1.].map(|t| Particle::new(at(t), 0.00135));
-        q.write_buffer(&s.particles, 0, bytemuck::cast_slice(&pair));
+        q.write_buffer(
+            &s.particles,
+            owner as u64 * size_of::<Particle>() as u64,
+            bytemuck::cast_slice(&pair),
+        );
         let mut link = [0f32; 12];
-        link[0] = f32::from_bits(2); // one-based destination
+        link[0] = f32::from_bits(owner + 2); // one-based destination
         link[5] = damage;
         link[6] = if broken {
             -0.11
@@ -797,16 +1929,31 @@ impl TestPull {
         };
         let mut slots = [[0f32; 12]; 3];
         slots[slot] = link;
-        q.write_buffer(&s.links, 0, bytemuck::cast_slice(&slots));
+        q.write_buffer(
+            &s.links,
+            owner as u64 * 3 * 48,
+            bytemuck::cast_slice(&slots),
+        );
         let knots: [[f32; 4]; 5] =
             std::array::from_fn(|i| at((i + 1) as f32 / 6.).extend(0.).to_array());
-        q.write_buffer(&s.threads, slot as u64 * 160, bytemuck::cast_slice(&knots));
+        q.write_buffer(
+            &s.threads,
+            (3 * owner as u64 + slot as u64) * 160,
+            bytemuck::cast_slice(&knots),
+        );
+    }
+
+    fn draw(&self, s: &Bowl, d: &Device, q: &Queue, tick: u32, offset: Vec3) {
+        let clock = (tick * s.config.substeps) as f32;
+        q.write_buffer(&s.motor, 21 * 4, bytemuck::bytes_of(&clock));
+        self.write(s, q, 0, tick, offset);
         let mut encoder = d.create_command_encoder(&Default::default());
         encoder.clear_buffer(&s.args, 0, None);
         {
             let mut pass = encoder.begin_compute_pass(&Default::default());
             pass.set_bind_group(0, &s.surface.group, &[]);
-            s.surface.dispatch(&mut pass, "filaments", 3 * 64);
+            s.surface.dispatch(&mut pass, "selectPulls", s.cheese * 3);
+            s.surface.dispatch(&mut pass, "filaments", 64);
         }
         q.submit(Some(encoder.finish()));
     }
@@ -835,7 +1982,9 @@ fn strand_motion_follows_both_lobes_and_rejects_unrelated_history() {
         assert!(n > 0);
         let bytes = crate::read_buffer(&d, &q, &s.vertices, n as u64 * BOWL_VERTEX_BYTES).unwrap();
         let mut result: Vec<[u16; 4]> = bytes
-            .chunks_exact(BOWL_VERTEX_BYTES as usize)
+            .as_chunks::<{ BOWL_VERTEX_BYTES as usize }>()
+            .0
+            .iter()
             .map(|v| bytemuck::pod_read_unaligned(&v[44..]))
             .collect();
         result.sort_unstable(); // Atomic allocation order varies.
@@ -872,6 +2021,20 @@ fn strand_motion_follows_both_lobes_and_rejects_unrelated_history() {
     assert!(draw(&pull, 8, 4. * shift).iter().all(|v| v[0] == 0));
     pull.broken = true;
     assert!(draw(&pull, 9, 4. * shift).iter().all(|v| v[0] == 0));
+
+    // One worker now drains two pulls. Replacing the second link must
+    // reject its old motion even when the first one kept its history.
+    pull.broken = false;
+    let mut other = TestPull { slot: 1, ..pull };
+    let gap = Vec3::Y * 0.01;
+    other.write(&s, &q, 2, 10, gap);
+    draw(&pull, 10, Vec3::ZERO);
+    other.slot = 0;
+    other.write(&s, &q, 2, 11, gap + shift);
+    let pair = draw(&pull, 11, shift);
+    assert!(pair.iter().any(|v| v[3] == 1 && v[0] != 0));
+    assert!(pair.iter().any(|v| v[3] == 5));
+    assert!(pair.iter().filter(|v| v[3] >= 5).all(|v| v[0] == 0));
 }
 
 #[test]
@@ -931,7 +2094,7 @@ fn strand_mesh_necks_caps_both_ends_and_leaves_a_gap_on_rupture() {
     let pieces = render(0.060, 1., true, 1);
     // The skipped segment spans x = -10 to 0 mm. Only its end caps
     // may extend into the gap. Check triangles, not just vertex positions.
-    for triangle in pieces.chunks_exact(3) {
+    for triangle in pieces.as_chunks::<3>().0 {
         assert!(triangle.iter().all(|v| v[0] < -0.008) || triangle.iter().all(|v| v[0] > -0.002));
     }
     assert!(
@@ -994,14 +2157,17 @@ fn strand_web_requires_an_intact_shared_root() {
             let mut pass = encoder.begin_compute_pass(&Default::default());
             pass.set_bind_group(0, &s.surface.group, &[]);
             s.surface.dispatch(&mut pass, "splat", 4);
-            s.surface.dispatch(&mut pass, "filaments", 7 * 64);
+            // One workgroup must drain both pulls before the web lookup.
+            s.surface.dispatch(&mut pass, "selectPulls", 7);
+            s.surface.dispatch(&mut pass, "filaments", 64);
         }
         // Ignore the strand bodies. Read just the film geometry.
         encoder.clear_buffer(&s.args, 0, None);
         {
             let mut pass = encoder.begin_compute_pass(&Default::default());
             pass.set_bind_group(0, &s.surface.group, &[]);
-            s.surface.dispatch(&mut pass, "webs", 7 * 64);
+            s.surface.dispatch(&mut pass, "selectWebs", 7);
+            s.surface.dispatch(&mut pass, "webs", 64);
         }
         q.submit(Some(encoder.finish()));
         read_pull_mesh(&s, &d, &q)
@@ -1009,6 +2175,10 @@ fn strand_web_requires_an_intact_shared_root() {
     let attached = Some(0.5);
     let normal = Controls::default();
     let web = render(attached, 0.5, 0.003, 0.003, normal);
+    let mut solo = normal;
+    solo.visuals.set(Effect::Strands, false);
+    let sheet = render(attached, 0.5, 0.003, 0.003, solo);
+    assert_eq!(sheet.len(), web.len());
     // The free edge arches toward the attachment in the middle.
     assert!(web.iter().all(|v| v[0] < -0.006));
     assert!(web.iter().any(|v| v[0] > -0.011));
@@ -1165,6 +2335,7 @@ fn strand_drapes_over_tilted_lip_in_either_direction() {
         {
             let mut pass = e.begin_compute_pass(&Default::default());
             pass.set_bind_group(0, &s.surface.group, &[]);
+            s.surface.dispatch(&mut pass, "selectPulls", 1);
             s.surface.dispatch(&mut pass, "filaments", 64);
         }
         q.submit(Some(e.finish()));
@@ -1245,9 +2416,12 @@ fn strand_blends_into_a_liquid_surface_and_releases_on_redraw() {
                 s.surface.dispatch(&mut pass, "splat", patch.len() as u32);
                 s.surface.dispatch(&mut pass, "roots", 6);
             }
-            s.surface.dispatch(&mut pass, "filterSurface", FIELD);
-            s.surface.dispatch(&mut pass, "cells", FIELD);
+            s.surface
+                .dispatch(&mut pass, "filterSurface", s.config.field_size());
+            s.surface
+                .dispatch(&mut pass, "cells", s.config.field_size());
             // Skip faces so every measured vertex belongs to the strand.
+            s.surface.dispatch(&mut pass, "selectPulls", 1);
             s.surface.dispatch(&mut pass, "filaments", 64);
         }
         q.submit(Some(e.finish()));
@@ -1336,8 +2510,16 @@ fn screen_film_requires_visible_cheese_close_in_depth() {
                 aspect: 2.,
                 temperature: false,
             },
-            (&vb, &args),
-            1.,
+            BowlDraw {
+                bulk: None,
+                kernels: None,
+                spoon: None,
+                skillet: None,
+                vertices: &vb,
+                args: &args,
+                wetting: 1.,
+                visuals: Visuals::default(),
+            },
         );
         e.copy_texture_to_buffer(
             wgpu::ImageCopyTexture {
@@ -1368,5 +2550,130 @@ fn screen_film_requires_visible_cheese_close_in_depth() {
         assert!(blue(&near, 1) > blue(&far, 1) + 25);
         assert!((blue(&far, 1) - blue(&steel, 1)).abs() <= 2);
         assert!((blue(&near, 18) - blue(&far, 18)).abs() <= 2);
+    }
+}
+
+#[test]
+#[ignore = "native GPU"]
+fn trivet_edge_stops_a_side_impact_without_launching_the_spill() {
+    let (_, d, q) = pollster::block_on(crate::headless_device()).unwrap();
+    let s = Bowl::new(&d, Config::default());
+    let edge = Vec3::new(-0.003, -0.094, COUNTER_Z);
+    let r = 0.00135;
+    // A contact correction pushes the parcel just inside the cork footprint.
+    let mut f = Particle::new(edge + Vec3::new(0., 0.00001, r), r);
+    f.previous = (edge + Vec3::new(0., -r, r)).extend(1.).to_array();
+    q.write_buffer(&s.particles, 0, bytemuck::bytes_of(&f));
+    let mut e = d.create_command_encoder(&Default::default());
+    {
+        let mut pass = e.begin_compute_pass(&Default::default());
+        pass.set_bind_group(0, &s.physics.group, &[]);
+        s.physics.dispatch(&mut pass, "polish", 64);
+    }
+    q.submit(Some(e.finish()));
+    let (p, _) = s.read(&d, &q).unwrap();
+    let contact = p[0].pos() - edge;
+    assert!(
+        (contact.z - r).abs() < 1e-6 && (contact.y + r).abs() < 1e-6,
+        "{contact:?}"
+    );
+}
+
+#[test]
+#[ignore = "native GPU"]
+fn trivet_edge_puddle_settles() {
+    let (_, d, q) = pollster::block_on(crate::headless_device()).unwrap();
+    for c in [Config::default(), Config::mobile()] {
+        let s = Bowl::new(&d, c);
+        let (mut food, n) = seed(c);
+        let edge = Vec3::new(-0.003, -0.094, 0.);
+        // Drop a small load directly over the rounded front of the cork.
+        let count = 9 * 5 * 3;
+        for (i, f) in food[..count].iter_mut().enumerate() {
+            let xyz = Vec3::new(
+                (i % 9) as f32 - 4.,
+                ((i / 9) % 5) as f32 - 2.,
+                (i / 45) as f32,
+            );
+            *f = Particle::new(edge + Vec3::Z * 0.022 + xyz * c.spacing, f.position[3]);
+        }
+        for (i, f) in food[n as usize..][..6].iter_mut().enumerate() {
+            let x = (i / 2) as f32 * 0.011 - 0.011 + (i % 2) as f32 * 0.0031 - 0.00155;
+            *f = Particle::new(edge + Vec3::new(x, 0., 0.036), f.position[3]);
+        }
+        q.write_buffer(&s.particles, 0, bytemuck::cast_slice(&food));
+        advance(&s, &d, &q, 0, 150, "rest");
+        let mut peak = 0f32;
+        // Measure vertical travel in the last substep of each frame.
+        // Allow slow settling and rolling, but catch mat-height jumps.
+        for i in 150..180 {
+            advance(&s, &d, &q, i, i + 1, "rest");
+            let (p, m) = s.read(&d, &q).unwrap();
+            assert_eq!(m[27].to_bits(), 0);
+            let mut near_edge = 0;
+            for f in p[..count].iter().chain(&p[n as usize..][..6]) {
+                let radius = (f.pos().truncate() - glam::Vec2::new(-0.003, -0.009)).length();
+                if (radius - 0.085).abs() < 0.006 {
+                    near_edge += 1;
+                    peak = peak.max((f.pos().z - f.previous[2]).abs());
+                }
+            }
+            assert!(near_edge > 5, "spill cleared the test area");
+        }
+        assert!(
+            peak < 0.00025,
+            "spacing {} peak {} mm",
+            c.spacing,
+            peak * 1000.
+        );
+    }
+}
+
+#[test]
+#[ignore = "native GPU"]
+fn wet_steel_supports_cheese_and_transports_it_during_a_cursor_sweep() {
+    let (_, d, q) = pollster::block_on(crate::headless_device()).unwrap();
+    for config in [Config::default(), Config::mobile()] {
+        let sim = Bowl::new(&d, config);
+        let h = 0.070;
+        let r = 0.45 * config.spacing;
+        let mut motor = motor_start();
+        motor[..4].copy_from_slice(&[0., 0., h, 0.]);
+        // Start at full gravity with a parcel touching the underside.
+        motor[21] = (config.hz * config.substeps) as f32;
+        let bead = Particle::new(Vec3::Z * (h - r - 0.00065), r);
+        q.write_buffer(&sim.motor, 0, bytemuck::cast_slice(&motor));
+        q.write_buffer(&sim.particles, 0, bytemuck::bytes_of(&bead));
+        let move_to = |x, wetting| {
+            let u = Controls {
+                pose: Pose {
+                    center: Vec3::new(x, 0., h),
+                    pitch: 0.,
+                    yaw: 0.,
+                },
+                wetting,
+                direct_xy: true,
+                ..Default::default()
+            };
+            sim.controls(&q, u);
+            let mut e = d.create_command_encoder(&Default::default());
+            sim.tick(&mut e);
+            q.submit(Some(e.finish()));
+            let (p, m) = sim.read(&d, &q).unwrap();
+            assert_eq!(m[27].to_bits(), 0);
+            assert_eq!(m[0], x);
+            p[0].pos() - Vec3::from_slice(&m)
+        };
+        for i in 0..12 {
+            let local = move_to(i as f32 * 0.002, 1.);
+            assert!(
+                local.x.abs() < 0.002 && (local.z + r + 0.00065).abs() < 0.0003,
+                "{local:?}"
+            );
+        }
+        for _ in 0..4 {
+            move_to(0.022, 0.);
+        }
+        assert!(move_to(0.022, 0.).z < -0.015);
     }
 }

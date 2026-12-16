@@ -1,4 +1,4 @@
-struct Params { counts:vec4u, goal:vec4f, settings:vec4f, material:vec4f, display:vec4u }
+struct Params { counts:vec4u, goal:vec4f, settings:vec4f, material:vec4f, display:vec4u, disabled:vec4u, timing:vec4f, grip:vec4f }
 
 struct Parcel { x:vec4f, old:vec4f, v:vec4f, wet:vec4f }
 
@@ -22,6 +22,26 @@ struct Motor {
 @group(0) @binding(5) var<storage, read_write> motor: Motor;
 const PI = 3.14159265;
 const size = vec2f(0.018, 0.026);
+
+// Estimate the pool height from the fill and the usable bowl radius above
+// the fillet. A kernel proxy displaces its effective mass at bulk density.
+// This must also work on physics ticks with no surface reconstruction.
+fn poolHeight()->f32 {
+    let h = u.settings.y;
+    let liquid = f32(u.counts.y)*h*h*h;
+    let corn = f32(u.counts.x-u.counts.y)*0.00018/1000.;
+    return (liquid+corn)/(PI*0.067*0.067);
+}
+
+// Variable frames have different numbers of solver steps. Use the
+// presentation sequence for motion, even when the last step size changed.
+fn frameIndex()->f32 {
+    return select(motor.stats.y/f32(u.counts.z),u.timing.x,u.timing.x>0.);
+}
+
+fn tickSeconds()->f32 {
+    return u.settings.z*f32(u.counts.z);
+}
 
 fn safe(v: vec3f)->vec3f {
     return v*inverseSqrt(max(dot(v, v), 1e-18));
@@ -47,6 +67,23 @@ fn tool(p: vec3f)->vec3f {
 
 fn strandRadius(length: f32)->f32 {
     return sqrt(0.60*u.settings.y*u.settings.y*u.settings.y/(PI*max(length, 0.002)));
+}
+
+// Which side of the iron's mid-surface? A puddle on the cork can sit
+// well inside the rim radius, underneath the curved part of the wall.
+fn insideSkillet(p:vec3f)->bool {
+    let foot = vec2f(max(length(p.xy)-0.053,0.), min(p.z-0.017,0.));
+    return dot(foot,foot)<0.019*0.019;
+}
+
+// Clip the segment to the part below the lip before comparing sides.
+// A strand can drape over the rim even with both ends down on the food.
+fn crossesSkillet(a:vec3f,b:vec3f,clearance:f32)->bool {
+    let top = SKILLET_RIM+clearance;
+    if min(a.z,b.z)>=top { return false; }
+    if max(a.z,b.z)<=top { return insideSkillet(a)!=insideSkillet(b); }
+    let rim = mix(a,b,(top-a.z)/(b.z-a.z));
+    return insideSkillet(select(a,b,b.z<a.z))!=insideSkillet(rim);
 }
 
 fn kernelSide(axis: vec3f, transported: vec3f)->vec3f {

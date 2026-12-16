@@ -1,4 +1,5 @@
-struct Uniform { camera:mat4x4<f32>, light:mat4x4<f32>, eye:vec4<f32> }
+struct Reveal { cork:f32, iron:f32, corn:f32, cheese:f32, spoon:f32, table:f32, padding:vec2f }
+struct Uniform { camera:mat4x4<f32>, light:mat4x4<f32>, eye:vec4<f32>, disabled:vec4u, corn:vec4u, reveal:Reveal }
 @group(0) @binding(0) var<uniform> u:Uniform;
 @group(0) @binding(1) var shadow:texture_depth_2d;
 @group(0) @binding(2) var shadow_sampler:sampler_comparison;

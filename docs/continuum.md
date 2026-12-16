@@ -1,6 +1,6 @@
 # Cooling mozzarella continuum prototype
 
-This is the new implementation of the cooling, three-dimensional mozzarella design. It is **not yet a validated replacement for the legacy interactive backend**. In particular, large scoop/stretch motions remain a more demanding test than resting cheese or a controlled tensile specimen. The app selects this backend by default; `--legacy` retains access to the old comparison backend. `sim_bench` requires `--continuum` for the new scenarios.
+This is the new implementation of the cooling, three-dimensional mozzarella design. It is **not yet a validated replacement for the legacy interactive backend**. In particular, large scoop/stretch motions remain a more demanding test than resting cheese or a controlled tensile specimen. Pass `--continuum` to select this backend in `sim_app`; `--legacy` retains access to the old comparison backend. `sim_bench` requires `--continuum` for the new scenarios.
 
 ## Run and controls
 

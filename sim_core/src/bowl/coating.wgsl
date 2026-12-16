@@ -26,8 +26,9 @@ fn screenFilm(v: Output, normal: vec3f)->vec4f {
     var total = 0.;
     var slope = vec2f(0.);
     var bend = vec2f(0.);
-    for (var i = 0u;i<64u;i++) {
-        let r = (f32(i)+0.5)/64.;
+    let taps = select(64u,16u,FAST && enabled(FX_FastContacts));
+    for (var i = 0u;i<taps;i++) {
+        let r = (f32(i)+0.5)/f32(taps);
         let offset = dir*(0.003*r);
         dir = turn*dir;
         let uv = center+offset*toUV;
@@ -42,6 +43,11 @@ fn screenFilm(v: Output, normal: vec3f)->vec4f {
         slope+=w*sample.xy;
         bend+=w*offset/0.003;
     }
+    // Keep the integrated film response independent of quadrature count.
+    let scale = 64./f32(taps);
+    slope*=scale;
+    bend*=scale;
+    total*=scale;
     let support = max(1.,total);
     let xy = slope/support;
     let liquid = x*xy.x+y*xy.y-z*sqrt(max(0.,1.-dot(xy,xy)));
